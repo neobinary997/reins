@@ -59,7 +59,20 @@ func (r Run) Summary() Summary {
 			addTokens(&s.Usage.OutputTokens, &s.Usage.OutputComplete, attempt.OutputTokens)
 		}
 	}
+	// A final reply or terminal model decision can survive deletion of all
+	// step records. Preserve observed counts without asserting zero usage.
+	if s.ModelCalls == 0 && (produced(r.Output) || r.StopReason.requiresModel()) {
+		s.Usage.InputComplete, s.Usage.OutputComplete = false, false
+	}
 	return s
+}
+
+func (reason StopReason) requiresModel() bool {
+	switch reason {
+	case Completed, ModelError, InvalidResponse, StepLimit, CheckError:
+		return true
+	}
+	return false
 }
 
 // A partial Trace v1 may retain the evidence of a call but none of its attempts.

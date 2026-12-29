@@ -121,3 +121,22 @@ func TestBudgetWithPartialModelEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestBudgetWithoutStepRecords(t *testing.T) {
+	for _, raw := range []string{
+		`{"ID":"r","Version":1,"StopReason":"completed"}`,
+		`{"ID":"r","Version":1,"StopReason":"context_canceled","Output":{"State":"complete","Text":"done"}}`,
+		`{"ID":"r","Version":1,"StopReason":"step_limit"}`,
+	} {
+		var tr trace.Run
+		if err := json.Unmarshal([]byte(raw), &tr); err != nil {
+			t.Fatal(err)
+		}
+		report, err := eval.Evaluate(context.Background(), eval.Input{Trace: tr}, eval.InputTokenLimit(0))
+		s := report.Summary
+		if err != nil || s.ModelCalls != 0 || s.Attempts != 0 || s.Usage.InputComplete || s.Usage.OutputComplete ||
+			len(report.Results) != 1 || report.Results[0].Status != eval.InsufficientEvidence {
+			t.Fatalf("missing steps in %s: %+v, %v", raw, report, err)
+		}
+	}
+}

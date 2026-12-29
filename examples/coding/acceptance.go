@@ -21,6 +21,20 @@ type archive struct {
 	Source string
 }
 
+// Only the two independent test verdicts determine the expected CSV outcome.
+func matchesAcceptance(report eval.Report, wantCompatibility eval.Status) bool {
+	var csv, compatibility bool
+	for _, result := range report.Results {
+		switch result.Name {
+		case "TestCSV":
+			csv = result.Status == eval.Pass
+		case "TestCompatibility":
+			compatibility = result.Status == wantCompatibility
+		}
+	}
+	return csv && compatibility
+}
+
 func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 	check := func(name string) eval.Check {
 		return eval.Check{Name: name, Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
@@ -131,7 +145,7 @@ func run(ctx context.Context, p project, model reins.Model) (archive, error) {
 		}
 		return a, fmt.Errorf("acceptance check: %w", a.Report.Errors[0].Err)
 	}
-	if testErr != nil && a.Report.Results[0].Status == eval.Pass && a.Report.Results[1].Status == eval.Pass {
+	if testErr != nil && matchesAcceptance(a.Report, eval.Pass) {
 		return a, testErr
 	}
 	return a, nil

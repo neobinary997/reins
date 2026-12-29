@@ -14,6 +14,41 @@ import (
 	"github.com/neobinary997/reins/trace"
 )
 
+func statuses(report eval.Report) map[string]eval.Status {
+	got := make(map[string]eval.Status)
+	for _, result := range report.Results {
+		got[result.Name] = result.Status
+	}
+	return got
+}
+
+func TestAcceptanceByName(t *testing.T) {
+	result := func(name string, status eval.Status) eval.Result {
+		return eval.Result{Name: name, Verdict: eval.Verdict{Status: status}}
+	}
+	csv := result("TestCSV", eval.Pass)
+	compat := result("TestCompatibility", eval.Pass)
+	regression := result("TestCompatibility", eval.Fail)
+	other := result("other", eval.Pass)
+	for _, tc := range []struct {
+		name    string
+		results []eval.Result
+		want    eval.Status
+		match   bool
+	}{
+		{"reordered", []eval.Result{result("instruction", eval.InsufficientEvidence), compat, csv}, eval.Pass, true},
+		{"expected regression", []eval.Result{other, csv, regression}, eval.Fail, true},
+		{"unexpected regression", []eval.Result{other, csv, regression}, eval.Pass, false},
+		{"missing compatibility", []eval.Result{csv, other}, eval.Pass, false},
+		{"missing csv", []eval.Result{other, compat}, eval.Pass, false},
+		{"failed csv", []eval.Result{other, compat, result("TestCSV", eval.Fail)}, eval.Pass, false},
+	} {
+		if got := matchesAcceptance(eval.Report{Results: tc.results}, tc.want); got != tc.match {
+			t.Errorf("%s: match = %v, want %v", tc.name, got, tc.match)
+		}
+	}
+}
+
 func TestCodingAgent(t *testing.T) {
 	ctx := context.Background()
 	var previous string
@@ -43,7 +78,8 @@ func TestCodingAgent(t *testing.T) {
 			if s.Steps != 4 || s.Attempts != 5 || s.ToolCalls != 4 || s.ToolsStarted != 4 || calls != 4 || tr.Steps[0].ModelCall.Attempts[0].ErrorKind != "timeout" {
 				t.Fatalf("unexpected process: %+v", s)
 			}
-			if len(r.Results) != 4 || r.Results[0].Status != eval.Pass || r.Results[1].Status != tc.want || r.Results[2].Status != eval.Pass || r.Results[3].Status != eval.InsufficientEvidence {
+			got := statuses(r)
+			if got["TestCSV"] != eval.Pass || got["TestCompatibility"] != tc.want || got["first_model_call"] != eval.Pass || got["instruction"] != eval.InsufficientEvidence {
 				t.Fatalf("unexpected verdicts: %+v", r)
 			}
 			raw, _ := json.Marshal(tr)
@@ -52,7 +88,7 @@ func TestCodingAgent(t *testing.T) {
 					t.Fatal("trace contains task content")
 				}
 			}
-			t.Logf("run=%s stop=%s csv=%s compatibility=%s steps=%d attempts=%d tools=%d", tr.ID, tr.StopReason, r.Results[0].Status, r.Results[1].Status, s.Steps, s.Attempts, s.ToolCalls)
+			t.Logf("run=%s stop=%s csv=%s compatibility=%s steps=%d attempts=%d tools=%d", tr.ID, tr.StopReason, got["TestCSV"], got["TestCompatibility"], s.Steps, s.Attempts, s.ToolCalls)
 			// The evidence must remain sufficient after the project is gone.
 			if err := os.RemoveAll(p.dir); err != nil {
 				t.Fatal(err)
@@ -82,12 +118,15 @@ func TestCodingAgent(t *testing.T) {
 			archived.Evidence[0].RunID = tr.ID
 			archived.Evidence[0].Content.Text = "bad report"
 			report, err := evaluate(ctx, archived)
-			if err != nil || len(report.Errors) != 2 || len(report.Results) != 2 || report.Results[0].Status != eval.Pass {
+			got = statuses(report)
+			if err != nil || len(report.Errors) != 2 || got["TestCSV"] != "" || got["TestCompatibility"] != "" ||
+				got["first_model_call"] != eval.Pass || got["instruction"] != eval.InsufficientEvidence {
 				t.Fatalf("corrupt report: %+v %v", report, err)
 			}
 			archived.Evidence = nil
 			report, err = evaluate(ctx, archived)
-			if err != nil || len(report.Errors) != 0 || len(report.Results) != 4 || report.Results[0].Status != eval.InsufficientEvidence || report.Results[1].Status != eval.InsufficientEvidence || report.Results[2].Status != eval.Pass {
+			got = statuses(report)
+			if err != nil || len(report.Errors) != 0 || got["TestCSV"] != eval.InsufficientEvidence || got["TestCompatibility"] != eval.InsufficientEvidence || got["first_model_call"] != eval.Pass {
 				t.Fatalf("missing report: %+v %v", report, err)
 			}
 		})
@@ -122,10 +161,7 @@ func TestMissingFirstRequest(t *testing.T) {
 				Version: 1, Record: trace.Record{ID: "r"}, Steps: []trace.Step{{Number: tc.step, ModelCall: call}},
 			}}
 			report, err := evaluate(context.Background(), in)
-			got := make(map[string]eval.Status)
-			for _, result := range report.Results {
-				got[result.Name] = result.Status
-			}
+			got := statuses(report)
 			if err != nil || got["first_model_call"] != tc.wantCall || got["instruction"] != tc.wantInstruction {
 				t.Fatalf("unexpected checks: %+v, %v", report, err)
 			}

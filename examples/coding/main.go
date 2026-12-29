@@ -165,7 +165,7 @@ func (c scenario) execute(ctx context.Context, out string, w io.Writer, logger *
 	if runErr != nil {
 		return runErr
 	}
-	if record.StopReason != trace.Completed || len(a.Report.Results) < 2 || a.Report.Results[0].Status != eval.Pass || a.Report.Results[1].Status != c.want {
+	if record.StopReason != trace.Completed || !matchesAcceptance(a.Report, c.want) {
 		return errors.New("unexpected CSV acceptance outcome")
 	}
 	if c.want == eval.Fail {

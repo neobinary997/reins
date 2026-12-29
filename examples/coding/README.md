@@ -19,7 +19,7 @@ go run ./examples/coding -out "$(mktemp -d)"
 
 stderr 实时显示带项目名的模型、工具和验收进度，不含消息、工具参数或测试输出。stdout 按 `compatible`、`regression` 顺序汇总。每组的 `duration` 仅计 Run，`acceptance` 计独立测试与评测，`elapsed` 从创建项目计到取得结果。`total` 为整个批次的墙钟时间，包含归档与清理。两个项目的耗时有重叠。出现失败时，`first_failure` 给出按报告顺序首个失败的检查，`expected regression detected` 表示对照生效。
 
-应用在 Run 结束后才安装独立测试，以 `go test -json` 重新执行两项测试。缺失报告会让依赖它的检查返回证据不足，损坏的报告或没有执行到指定测试会产生检查错误。[端到端测试](acceptance_test.go)还会移除临时项目、读回 JSON 并重复离线评测。预设实验验证执行和判定流程，不能证明真实模型的修复能力。
+应用在 Run 结束后才安装独立测试，以 `go test -json` 重新执行两项测试。命令按 `TestCSV` 和 `TestCompatibility` 两个检查名核对预期结果，调整报告顺序不会改变验收结论。缺失报告会让依赖它的检查返回证据不足，损坏的报告或没有执行到指定测试会产生检查错误。[端到端测试](acceptance_test.go)还会移除临时项目、读回 JSON 并重复离线评测。预设实验验证执行和判定流程，不能证明真实模型的修复能力。
 
 ## 排查失败
 

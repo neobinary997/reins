@@ -3,130 +3,200 @@
 <p align="center"><strong>Run agents in Go. Trace each step. Catch regressions.</strong></p>
 
 <p align="center">
-  <a href="docs/principles.md">架构原则</a> ·
-  <a href="docs/design.md">核心设计</a> ·
-  <a href="docs/design.md#trace-v1">Trace 契约</a> ·
-  <a href="#评测示例">评测示例</a> ·
+  <a href="#运行-coding-agent-验收">运行示例</a> ·
+  <a href="#在-go-应用里使用-reins">接入 Go 应用</a> ·
+  <a href="docs/execution.md">执行与 Trace</a> ·
+  <a href="docs/evaluation.md">离线评测</a> ·
+  <a href="#内核与扩展">包与示例</a> ·
   <a href="#roadmap">Roadmap</a>
 </p>
 
-**Reins 是一个可嵌入 Go 应用的轻量级 Agent Harness SDK。** 你可以使用随 SDK 提供的 OpenAI 适配器或接入自己的模型。注册工具后，Reins 负责执行循环并记录每一步。更换模型、调整提示词或修改工具后，用同一组任务就能检查哪些表现改善了、哪些出现了回归。
+**Reins 是一个可嵌入 Go 应用的轻量级 Agent Harness SDK。** 你提供模型和工具，Reins 负责多轮调用、执行控制和会话历史。每次运行都会生成一份执行轨迹（Trace）。你可以结合测试报告等外部证据，反复评测同一份记录，无需再次调用模型或工具。
 
-> **项目状态**　多轮执行、执行控制、Trace v1、内存会话和单次运行的离线评测已通过测试。预设模型已通过 [Coding Agent 端到端验收](#运行-coding-agent-验收)。SDK 尚未发布。首版范围见[验收标准](docs/design.md#第一阶段验收标准)。
-
-## 运行最小示例
-
-在仓库根目录运行[包外示例](example_test.go)，无需模型账号或 API 密钥。
-
-```sh
-go test -run '^Example$' -count=1 -v .
-```
-
-预设模型第一轮请求 `read_file`，工具从内存读取示例 README。第二轮模型根据工具结果回答如何运行测试。示例会校验最终答复和 Trace 中的两个步骤。
-
-`reins.New(model, tools...)` 创建可复用的 Agent。`agent.Run(ctx, input)` 默认最多执行 20 步，工具按请求顺序执行。运行结束后，从 `result.Trace.StopReason` 查看停止原因，从 `result.Trace.Summary()` 查看调用次数、耗时和用量完整性。消息包含正文，默认 Trace 只记录执行事实。
-
-## 接入 OpenAI
-
-使用 `github.com/neobinary997/reins/providers/openai` 包创建模型。下面的函数从应用环境读取配置，调用 `agent.Run` 时才会发送请求。
-
-```go
-func newAgent() (*reins.Agent, error) {
-    model, err := openai.New(openai.Config{
-        APIKey: os.Getenv("OPENAI_API_KEY"),
-        Model:  os.Getenv("OPENAI_MODEL"),
-    })
-    if err != nil {
-        return nil, err
-    }
-    return reins.New(model)
-}
-```
-
-默认使用 OpenAI Chat Completions。兼容端点可设置 `Config.BaseURL`。参见[配置与支持范围](docs/execution.md#openai-适配器)和[离线 HTTP 示例](providers/openai/example_test.go)。
-
-```sh
-go test -run '^ExampleNew$' -count=1 -v ./providers/openai
-```
-
-## 控制一次运行
-
-用 `agent.RunWith(ctx, input, opts)` 单独配置本次运行。[执行控制示例](run_example_test.go)限制最多两步，拒绝写入并观察工具事件。模型收到拒绝结果后正常答复，Trace 显示请求了一次工具，实际启动了零次。
-
-```sh
-go test -run '^ExampleAgent_RunWith$' -count=1 -v .
-```
-
-可用选项、请求尝试的统计口径和正文采集边界见[执行控制与 Trace 接入](docs/execution.md)。
-
-## 续接对话
-
-用 `session := agent.NewSession()` 创建内存会话，之后每次调用 `session.Run(ctx, input)` 只传新输入。[会话示例](session_example_test.go)让模型在第二次运行时从历史中找出第一轮的兼容性要求。
-
-```sh
-go test -run '^ExampleAgent_NewSession$' -count=1 -v .
-```
-
-每次运行都有独立的 Trace。应用也可以自行保管历史，见[会话与历史快照](docs/execution.md#会话与历史快照)。
-
-## 离线评测一次运行
-
-用 `eval.Evaluate(ctx, input, checks...)` 对已有 Trace 追加检查。[可运行示例](eval/example_test.go)使用固定记录和合成的兼容性报告，不需要创建 Agent。
-
-```sh
-go test -run '^ExampleEvaluate$' -count=1 -v ./eval
-```
-
-这次 Run 正常结束，但兼容性测试失败。模型输入未采集，无法判断是否保留了系统指令。输入用量为 12 个 Token，符合 20 个 Token 的预算。如何编写检查和处理错误见[离线评测指南](docs/evaluation.md)。
+> **项目状态**　[第一阶段验收](docs/design.md#第一阶段验收标准)已通过，SDK 尚未发布。当前支持单次运行的离线评测。批量运行、环境重置和版本对比仍由应用组织。
 
 ## 运行 Coding Agent 验收
+
+在仓库根目录用 Go 1.22 或更高版本运行。默认使用预设模型，在临时目录执行真实的 Go 测试，无需 API 密钥或 Docker。
 
 ```sh
 go run ./examples/coding
 ```
 
-[示例应用](examples/coding/README.md)在两个独立的临时 Go 项目中修复同一个 CSV 缺陷。两次运行都能通过公开测试，第二次修复却破坏了空行处理。应用在运行结束后加入兼容性测试，分别得到 `pass` 和 `fail`。这个失败是刻意保留的对照。默认离线运行，无需密钥。也可[用百炼上的 DeepSeek 实跑](examples/coding/README.md#用百炼上的-deepseek-实跑)。
+[示例应用](examples/coding/README.md)在两个独立的项目副本中修复同一个 CSV 解析缺陷。两种修复都能正确处理引号内的逗号，也都通过了公开测试。等 Agent 结束后，应用再加入独立的兼容性测试。
 
-## 在 Go 应用里使用 Reins（目标用法）
+| 预设修复 | 运行停止原因 | 公开测试 `TestCSV` | 兼容性测试 `TestCompatibility` |
+| --- | --- | --- | --- |
+| `compatible` 保留空行处理 | `completed` | `pass` | `pass` |
+| `regression` 删掉空行处理 | `completed` | `pass` | `fail` |
 
-把现有的 Go 函数注册为工具，选定模型，写下任务指令。同一份 Agent 定义可以用在两个地方。
+**`completed` 表示模型给出了最终答复。任务是否成功，要看验收结果。** 命令打印 `expected regression detected` 并正常退出，说明它检出了预设的回归。
 
-- **在应用中**，传入用户请求，订阅模型和工具调用事件，按需取消执行。运行结束时，应用拿到最终输出、停止原因和资源用量。
-- **在测试中**，为每个用例准备输入、初始环境和验收条件。修改 Agent 后重跑用例，逐条对比结果、执行过程和成本。
+两组都会显示 `steps=4 attempts=5 tools=4`。预设模型模拟了首次请求超时后重试成功，重试增加一次请求尝试（Attempt），仍属于同一个步骤（Step）。
 
-两者共用相同的执行逻辑。一次线上失败可以成为下一条回归用例，评测中失败的任务也可以像线上请求一样逐步排查。
+加上 `-out "$(mktemp -d)"` 可[保存并排查 JSON 归档](examples/coding/README.md#排查失败)。归档包含示例源码和测试报告。另可[通过百炼调用 DeepSeek](examples/coding/README.md#用百炼上的-deepseek-实跑)，该模式需要 Docker 和密钥，会产生模型费用。
+
+## 在 Go 应用里使用 Reins
+
+[模块路径](go.mod)为 `github.com/neobinary997/reins`，当前只依赖 Go 标准库。要在本地试用，在仓库外新建一个空目录，进入该目录后执行以下命令。将 `/path/to/reins` 换成本仓库的绝对路径。`v0.0.0` 只作本地占位。
+
+```sh
+go mod init example.com/reins-demo
+go mod edit -require=github.com/neobinary997/reins@v0.0.0 \
+  -replace=github.com/neobinary997/reins="/path/to/reins"
+```
+
+### 运行最小示例
+
+下面的程序可以离线运行。第一步，预设模型请求工具查询项目的测试命令。第二步，模型读取工具结果并答复。把代码保存到调用方模块的 `main.go` 后运行 `go run .`。
+
+```go
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+
+	"github.com/neobinary997/reins"
+)
+
+func main() {
+	model := reins.Model{
+		Name: "scripted",
+		Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+			last := req.Messages[len(req.Messages)-1]
+			if last.Result != nil {
+				return reins.Reply{Text: last.Result.Content, FinishReason: reins.FinishStop}, nil
+			}
+			return reins.Reply{
+				FinishReason: reins.FinishToolCalls,
+				Calls: []reins.ToolCall{{
+					ID: "1", Name: "test_command", Arguments: json.RawMessage("{}"),
+				}},
+			}, nil
+		},
+	}
+	tool := reins.Tool{
+		Definition: reins.ToolDefinition{Name: "test_command"},
+		Execute: func(context.Context, json.RawMessage) (string, error) {
+			return "go test ./...", nil
+		},
+	}
+
+	agent, err := reins.New(model, tool)
+	if err != nil {
+		log.Fatal(err)
+	}
+	result, err := agent.Run(context.Background(), "怎么运行测试？")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(result.Output)
+	fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
+}
+```
+
+```text
+go test ./...
+completed 2
+```
+
+`reins.New(model, tools...)` 创建可复用的 Agent。`Run` 默认最多执行 20 步，每步按请求顺序串行处理工具。如果最后一步完成了工具调用，仍未取得最终答复，`err` 为 `nil`，`result.Trace.StopReason` 为 `trace.StepLimit`。参见[全部停止原因](docs/execution.md#读取运行结果)。
+
+### 接入 OpenAI
+
+在上面的程序中导入 `os` 和 `github.com/neobinary997/reins/providers/openai`，将 `model := reins.Model{...}` 替换为下面的代码。应用从环境变量读取配置，调用 `Run` 时才会发送真实请求，可能产生费用。
+
+```go
+model, err := openai.New(openai.Config{
+	APIKey: os.Getenv("OPENAI_API_KEY"),
+	Model:  os.Getenv("OPENAI_MODEL"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+内置适配器支持非流式 Chat Completions 文本和函数工具调用。兼容端点可设置 `Config.BaseURL`。适配器不自动重试，建议通过 `context.WithTimeout` 限制整次运行。详见[配置与支持范围](docs/execution.md#openai-适配器)和[自定义模型与工具](docs/execution.md#接入自定义模型和工具)。
 
 ## 从一次运行到一次评测
 
-### Loop · 执行任务
+### 控制一次运行
 
-一次运行（Run）可以包含多轮模型调用。每一轮，Reins 构建上下文并调用模型。如果模型请求使用工具，Reins 执行相应的工具，将结果带入下一轮。模型给出最终答复、预算耗尽、用户取消或发生无法恢复的错误时，运行结束。
+通过 `agent.RunWith(ctx, input, opts)` 为本次运行设置系统指令、步数上限和回调。[执行控制示例](run_example_test.go)用 `CheckTool` 拒绝写入，用 `Observe` 观察事件。模型收到拒绝结果后正常答复。此时 `result.Trace.Summary()` 中 `ToolCalls` 为 1，`ToolsStarted` 为 0。
 
-Loop 记录**运行为什么结束**，评测器判断**任务是否成功**。即使模型正常回复“已修复”，评测器仍然可以根据失败的测试判定任务未完成。
+Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量。[最小示例](#运行最小示例)中的模型没有报告请求尝试，因此 `result.Usage.InputComplete` 为 `false`，无法据此认定输入用量为零。
 
-### Trace · 还原执行过程
+消息正文、工具参数、工具结果和错误原文默认不写入 Trace。启用 `Capture` 后可选择保留或脱敏。模型输入快照只覆盖交给 `Model.Generate` 的请求，详见[采集边界](docs/execution.md#模型输入的采集边界)。
 
-每次运行都会产生一条按步骤组织的执行轨迹（Trace）。它是 Loop 和 Eval 共用的数据契约，记录模型调用、工具执行、错误、耗时和可获取的 Token 用量。默认不保存消息正文、工具参数和返回内容，应用可以按需开启采集和脱敏。
+### 续接对话
 
-开启模型输入采集后，可以对照会话历史和每轮交给 `Model.Generate` 的请求，检查其中是否包含关键指令。若模型包装层随后裁剪消息，Trace 不会自动记录裁剪结果。详见[模型输入的采集边界](docs/execution.md#模型输入的采集边界)。
+用 `session := agent.NewSession()` 创建内存会话。每次 `session.Run(ctx, input)` 只传新输入。同一会话串行执行，每次运行有独立的 Trace。会话保存完整消息，应用负责保存 Trace。
 
-### Eval · 验证改动
+自行管理历史时，直接调用 `agent.RunWith`，通过 `RunOptions.History` 提供历史，每次只追加 `result.Messages`。中断后，已接收的工具请求仍与结果配对，续接时不会自动重放。详见[会话与历史快照](docs/execution.md#会话与历史快照)。
 
-在 Reins 中，评测与执行同等重要。你可以单独使用执行循环，也可以用 Go 编写评测器，结合最终输出、任务结束后的环境状态和执行轨迹，从三个维度判断表现。
+### 离线评测一次运行
 
-| 维度 | 要回答的问题 | 验收示例 |
+用 `input := eval.Input{Trace: result.Trace}` 准备输入，调用 `eval.Evaluate(ctx, input, checks...)`。也可以从 JSON 读回已有记录，单独使用 `eval` 包。内置的 `eval.InputTokenLimit` 检查输入预算，`eval.OutputEquals` 比较完整保留的内嵌答复。应用可以编写 Go 函数检查外部报告。
+
+[离线评测示例](eval/example_test.go)用一份固定记录和一份合成报告，得到三项独立结论。
+
+| 检查 | 结论 | 依据 |
 | --- | --- | --- |
-| 结果 | 任务完成了吗？ | 修复后，原有测试和新增的回归测试均通过 |
-| 过程 | 执行时遵守约束了吗？ | 只修改了允许写入的文件 |
-| 效率 | 完成任务消耗了多少资源？ | 统计耗时、Token 用量和工具调用次数 |
+| `compatibility` | `fail` | 兼容性测试报告显示失败 |
+| `instruction` | `insufficient_evidence` | 未采集模型输入，无法核对系统指令 |
+| `input_token_limit` | `pass` | 输入用量为 12 个 Token，预算为 20 个 Token |
 
-对于结果有波动的任务，同一用例可以重复运行，比较不同版本的成功率和资源消耗分布。
+检查本身出错时，错误会单独列入 `Report.Errors`，其余检查仍可继续。应用根据 `Report.Results` 和 `Report.Errors` 决定整体是否达标。参见[离线评测指南](docs/evaluation.md)。
 
-## 评测示例
+## 内核与扩展
 
-**上下文压缩让输入 Token 减少了 35%，两版 Agent 都通过了 18 个任务。可以放心上线吗？**
+| 包 | 已实现的职责 | 示例 |
+| --- | --- | --- |
+| [`reins`](agent.go) | 定义 Agent、注册工具、配置运行，管理内存会话 | [执行控制](run_example_test.go) · [会话](session_example_test.go) · [自管历史](history_codec_example_test.go) |
+| [`internal/loop`](internal/loop) | 推进步骤、校验回复、调度工具、配对结果 | [两步工具调用](example_test.go) |
+| [`model`](model) | 定义模型请求、回复、消息和工具协议 | [预设模型](examples/coding/scripted.go) |
+| [`providers/openai`](providers/openai) | 适配 OpenAI Chat Completions | [本地 HTTP 示例](providers/openai/example_test.go) |
+| [`trace`](trace) | 定义事件和 Trace v1，提供快照与用量汇总 | [重试与离线汇总](internal/loop/attempt_test.go) |
+| [`eval`](eval) | 对一份 Trace 和外部证据执行多项独立检查 | [离线评测](eval/example_test.go) |
 
-以下为模拟数据。假设应用自行组织两组实验，均开启模型输入采集。实验组在模型包装层压缩上下文，并另存压缩后转发的请求。两组都从相同的仓库快照开始，使用相同的模型、工具、预算和验收测试，完成 20 个缺陷修复任务。
+文件读写、测试命令、Docker 隔离和 CSV 验收规则都在 [Coding Agent 示例](examples/coding)中。换成其他领域时，应用可以替换模型、工具和检查函数，沿用相同的执行循环。
+
+## 开发与验证
+
+在本仓库根目录运行以下命令。示例和默认测试均可离线执行，OpenAI 示例使用本地 HTTP 服务。
+
+```sh
+go test -count=1 -run '^Example' -v . ./providers/openai ./eval
+go test ./...
+go vet ./...
+```
+
+[架构原则](docs/principles.md) · [核心设计](docs/design.md) · [Trace v1](docs/design.md#trace-v1) · [开发指南](docs/development.md) · [性能审查](docs/performance-review.md) · [示例性能实测](docs/performance-results.md)
+
+## Roadmap
+
+### 01 · 跑通一个可评测的任务
+
+- [x] 通过自定义模型或 OpenAI Chat Completions 适配器执行多轮工具调用。
+- [x] 支持步数限制、上下文取消、同步工具检查和执行事件。
+- [x] 用 Trace v1 记录步骤、请求尝试和工具结果状态，支持按需采集正文和汇总用量。
+- [x] 用内存会话续接对话，支持同一会话串行执行和排队取消。
+- [x] 离线评测单次运行，区分通过、失败、证据不足和评测器错误。
+- [x] 用预设模型和真实 Go 测试验证 CSV 修复，检出兼容性回归并从归档重新评测。
+
+### 02 · 比较两版 Agent
+
+- [ ] 支持批量用例、环境重置和重复运行，分别评测结果、过程与效率。
+- [ ] 在同一任务集上对比模型、提示词和上下文策略。
+- [ ] 输出逐用例的改善与回归清单，关联对应的 Trace 和资源消耗。
+
+<details>
+<summary>评测示例（模拟数据） · 两版都通过 18 个任务，为什么还要逐个比较？</summary>
+
+假设应用自行组织两组实验，固定项目快照、模型、工具、预算和验收测试。实验组在模型包装层压缩上下文。两组都采集模型输入，实验组另存压缩后转发的请求。
 
 | 指标 | 基线版本 | 启用压缩 |
 | --- | ---: | ---: |
@@ -134,7 +204,7 @@ Loop 记录**运行为什么结束**，评测器判断**任务是否成功**。�
 | 每个任务平均输入 Token 数 | 40,000 | 26,000 |
 | 每个任务平均耗时 | 52 秒 | 44 秒 |
 
-逐个对比用例，可以看到总数掩盖了一次改善和一次回归。
+平均输入 Token 数减少了 35%，通过总数相同。逐个对比用例，才能看到一次改善和一次回归。
 
 | 任务 | 基线版本 | 启用压缩 |
 | --- | --- | --- |
@@ -143,46 +213,14 @@ Loop 记录**运行为什么结束**，评测器判断**任务是否成功**。�
 
 对照第二个任务的 Trace 和应用保存的请求，发现第 4 轮交给包装层的消息仍包含“保持旧接口兼容”，压缩后的请求却丢失了这条要求。第 5 轮，Agent 修改了公开函数的签名，兼容性测试随之失败。
 
-有了这个线索，你可以调整压缩策略，让它始终保留用户约束。先重跑这条用例验证修复，再跑完整任务集，检查收益能否保留。
-
-## 内核与扩展
-
-当前 SDK 提供执行循环、内存会话、事件和单次运行的离线评测。应用通过模型、工具和运行选项配置行为。
-
-| Reins 提供 | 应用可以自行决定 |
-| --- | --- |
-| 模型调用与工具调度 | 接入哪个模型、开放哪些工具、执行前如何审批 |
-| 每轮合并已有历史和本次新增消息 | 设置系统指令，使用 Session 或在直接调用时提供历史 |
-| 事件流与执行轨迹 | 哪些数据需要脱敏、如何存储、在哪里展示 |
-| 对单份 Trace 运行多项检查 | 如何准备环境、提供外部证据、判定任务成功 |
-
-在 Coding Agent 中，仓库操作、命令沙箱和测试环境都由应用提供。换成客服或数据分析 Agent 时，开发者可以替换工具、任务集和评测器，沿用相同的内核。
-
-## 名字与标志
-
-Reins 意为“缰绳”。标志用马头的轮廓勾出字母 **R**，青绿色的缰绳绕回字母中间，呼应 Agent 的执行循环。开发者可以决定每一步允许调用哪些工具、何时停下，以及怎样判断任务是否完成。
-
-[查看透明底标志](docs/assets/reins.png)
-
-## Roadmap
-
-### 01 · 跑通一个可评测的任务
-
-- [x] 用 Go 接入预设模型和工具，完成多轮运行，支持上下文取消和默认 20 步上限。
-- [x] 支持配置步数上限和工具执行前检查。
-- [x] 为每轮模型调用和工具执行生成结构化事件，记录运行的停止原因。
-- [x] 用内存会话续接多轮对话，支持同一会话串行执行和排队取消。
-- [x] 离线评测单次运行，独立报告通过、失败、证据不足和评测器错误。
-- [x] 用第一个 Coding Agent 修复一个可复现的缺陷，通过自动化测试判定结果，并能从失败用例查看执行轨迹。
-
-### 02 · 比较两版 Agent
-
-- [ ] 支持批量用例、环境重置和重复运行，分别评测结果、过程与效率。
-- [ ] 支持替换模型、提示词和上下文策略，对比基线与候选版本。
-- [ ] 输出逐用例的改善与回归清单，关联对应的 Trace 和资源消耗。
+</details>
 
 ### 03 · 接入真实应用与持续集成
 
-- [ ] 支持流式交互、工具审批和运行状态的保存与恢复。
+- [ ] 支持逐 Token 流式输出、长时间人工审批和跨进程恢复运行。
 - [ ] 将评测接入 CI，让开发者按自己的验收规则拦截回归。
 - [ ] 用一个非编程场景验证通用性，确保更换领域时无需修改内核。
+
+## 名字与标志
+
+Reins 意为“缰绳”。[标志](docs/assets/reins.png)用马头的轮廓勾出字母 **R**，青绿色的缰绳绕回字母中间，呼应 Agent 的执行循环。

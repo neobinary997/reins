@@ -150,7 +150,7 @@ func TestParallelReports(t *testing.T) {
 func compareSaved(t *testing.T, base, candidate string) (eval.Comparison, string) {
 	t.Helper()
 	var out bytes.Buffer
-	if err := compareArchives(&out, base, candidate); err != nil {
+	if err := compareArchives(&out, base, candidate, false); err != nil {
 		t.Fatal(err)
 	}
 	var diff eval.Comparison

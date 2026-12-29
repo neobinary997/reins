@@ -23,6 +23,7 @@ func main() {
 	out := flag.String("out", "", "directory for JSON archives (includes source and test evidence)")
 	live := flag.Bool("live", false, "run DeepSeek via Bailian (billable, requires Docker and DASHSCOPE_API_KEY)")
 	compare := flag.Bool("compare", false, "compare two saved experiment indexes offline: -compare baseline.json candidate.json")
+	gate := flag.Bool("gate", false, "with -compare, require conclusive results and a passing candidate")
 	flag.Parse()
 	var err error
 	if *compare {
@@ -30,9 +31,9 @@ func main() {
 			flag.Usage()
 			os.Exit(2)
 		}
-		err = compareArchives(os.Stdout, flag.Arg(0), flag.Arg(1))
+		err = compareArchives(os.Stdout, flag.Arg(0), flag.Arg(1), *gate)
 	} else {
-		if flag.NArg() != 0 {
+		if *gate || flag.NArg() != 0 {
 			flag.Usage()
 			os.Exit(2)
 		}
@@ -46,6 +47,9 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if *gate && !errors.Is(err, errGateRejected) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }

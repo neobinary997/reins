@@ -149,7 +149,9 @@ func decodeReport(data []byte) (eval.Report, error) {
 	return report, nil
 }
 
-func compareArchives(w io.Writer, basePath, candidatePath string) error {
+var errGateRejected = errors.New("offline gate rejected candidate")
+
+func compareArchives(w io.Writer, basePath, candidatePath string, gate bool) error {
 	base, err := loadExperiment(basePath)
 	if err != nil {
 		return fmt.Errorf("baseline: %w", err)
@@ -167,5 +169,16 @@ func compareArchives(w io.Writer, basePath, candidatePath string) error {
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(diff)
+	if err := enc.Encode(diff); err != nil {
+		return err
+	}
+	// Keep the same machine-readable report even when CI must stop.
+	if gate {
+		for _, c := range diff.Cases {
+			if c.Change != eval.BothPassed && c.Change != eval.Improved {
+				return fmt.Errorf("%w: %s %s (baseline=%s candidate=%s)", errGateRejected, c.CaseID, c.Change, c.Baseline.Outcome, c.Candidate.Outcome)
+			}
+		}
+	}
+	return nil
 }

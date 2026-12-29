@@ -63,9 +63,28 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 - `Totals.Regressed` 为 1。`Cases[0].Checks` 中的 `TestCompatibility` 从 `pass` 变为 `fail`，两侧的 `RunID` 可以定位原始记录。交换索引顺序后，`Totals.Improved` 为 1。
 - `instruction` 缺少证据，属于诊断项。两项必选检查已经足够判断结果。此例没有双方都通过的用例，`Metrics` 各项配对数均为 0，均值为 `null`。逐例耗时仍在两侧的 `Summary` 中。
-- 比较成功即正常退出，包括发现回归时。检查[比较报告](../../docs/experiments.md#比较报告)可以决定是否阻止发布。同一实验、计划冲突、文件损坏或归属不符会报错。`-compare` 独立使用，不能与 `-live` 或 `-out` 同用。
+- 默认比较成功即正常退出，包括发现回归时。同一实验、计划冲突、文件损坏或归属不符会报错。`-compare` 不能与 `-live` 或 `-out` 同用。
 
 在 Run 启动前中断时，索引可能只有用例计划。启动后即使模型出错，索引也会关联已保存的 Trace。缺少评测报告时，本例显示 `inconclusive`。预设运行和 Docker 实跑使用不同的固定条件版本，不能混合比较。
+
+### 用退出码拦截回归
+
+在 `-compare` 后加上 `-gate`，要求每个用例都能判定且候选通过所有必选检查。沿用上面的 `out` 目录，先构建二进制，以便 CI 直接读取程序的退出码。以下命令使用故意损坏兼容性的候选，预期返回 1。
+
+```sh
+go build -o "$out/coding" ./examples/coding
+"$out/coding" -compare -gate "$out"/experiments/compatible-*.json "$out"/experiments/regression-*.json
+```
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 每例均为 `both_passed` 或 `improved` |
+| `1` | 有回归、双方都失败或无法判定，包括任一侧缺少报告 |
+| `2` | 调用方式错误、存档损坏、实验不兼容或报告输出失败 |
+
+前两种结果都在 stdout 输出与普通比较相同的 [JSON 报告](../../docs/experiments.md#比较报告)。CI 可保存报告并检查 `Cases[].Checks`，错误提示写到 stderr。退出码 2 时不要使用输出作为判定依据。
+
+应用用两份索引中一致的 `Cases[].Required` 指定验收条件。CSV 示例要求 `TestCSV` 和 `TestCompatibility` 通过。`instruction` 是诊断项，缺少证据不阻止通过。检查只读已有报告，不会重放模型或工具，也不会执行归档中的代码。
 
 ## 排查失败
 

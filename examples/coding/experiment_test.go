@@ -76,7 +76,7 @@ func TestRejectReusedInterruptedRun(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	err = compareArchives(&out, a.path(dir), b.path(dir))
+	err = compareArchives(&out, a.path(dir), b.path(dir), false)
 	if !errors.Is(err, eval.ErrInvalidInput) || out.Len() != 0 {
 		t.Fatalf("reused interrupted run accepted: %v, wrote %d bytes", err, out.Len())
 	}

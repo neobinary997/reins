@@ -1,8 +1,4 @@
-<h1 align="center">
-  <img src="docs/assets/reins.png" width="128" height="128" alt="">
-  <br>
-  Reins
-</h1>
+<h1 align="center"><img src="docs/assets/reins.png" width="128" height="128" alt="马头和缰绳组成的字母 R"><br>Reins</h1>
 
 <p align="center"><strong>Run agents in Go. Trace each step. Catch regressions.</strong></p>
 

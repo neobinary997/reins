@@ -1,0 +1,48 @@
+package reins_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/trace"
+)
+
+func TestRunBudget(t *testing.T) {
+	models, tools := 0, 0
+	model := reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+		models++
+		if len(req.Messages) == 1 {
+			return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{
+				{ID: "a", Name: "read", Arguments: json.RawMessage("{}")},
+				{ID: "b", Name: "read", Arguments: json.RawMessage("{}")},
+			}}, nil
+		}
+		return reins.Reply{FinishReason: reins.FinishStop, Text: req.Messages[3].Result.Content}, nil
+	}}
+	read := reins.Tool{Definition: reins.ToolDefinition{Name: "read"}, Execute: func(context.Context, json.RawMessage) (string, error) {
+		tools++
+		return "done", nil
+	}}
+	agent, err := reins.New(model, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(limit int) (reins.Result, error) {
+		return agent.RunWith(context.Background(), "input", reins.RunOptions{MaxSteps: limit})
+	}
+	if result, err := run(-1); err == nil || result.Trace.ID != "" || models != 0 {
+		t.Fatal("invalid budget started a run")
+	}
+	result, err := run(1)
+	if err != nil || models != 1 || tools != 2 || len(result.Messages) != 4 || result.Trace.StopReason != trace.StepLimit || result.Trace.Status != trace.Stopped {
+		t.Fatalf("budget did not finish the last batch: %+v, %v", result, err)
+	}
+	for _, limit := range []int{2, 0} {
+		result, err = run(limit)
+		if err != nil || result.Output != "done" || result.Trace.StopReason != trace.Completed || len(result.Trace.Steps) != 2 {
+			t.Fatalf("lost the final reply: %+v, %v", result, err)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package reins
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,9 +11,27 @@ import (
 
 const defaultMaxSteps = 20
 
+// RunOptions configures one invocation without changing the agent.
+type RunOptions struct {
+	// MaxSteps limits model decisions. Zero selects the default of 20.
+	MaxSteps int
+}
+
 // Run executes up to 20 model decisions synchronously. Each decision includes all
 // requested tools. An error after startup includes the partial result.
 func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
+	return a.RunWith(ctx, input, RunOptions{})
+}
+
+// RunWith executes a task with per-run options. Exhausting the step budget is
+// a controlled stop, reported by Trace.StopReason rather than a Go error.
+func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Result, error) {
+	if opts.MaxSteps < 0 {
+		return Result{}, errors.New("reins: MaxSteps must not be negative")
+	}
+	if opts.MaxSteps == 0 {
+		opts.MaxSteps = defaultMaxSteps
+	}
 	id, err := newID()
 	if err != nil {
 		return Result{}, err
@@ -24,7 +43,8 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 			Version: 1, AgentID: a.id,
 		},
 	}
-	for number := 1; number <= defaultMaxSteps; number++ {
+	for i := range opts.MaxSteps {
+		number := i + 1
 		if err := ctx.Err(); err != nil {
 			return result.finish(trace.ContextCanceled, err)
 		}

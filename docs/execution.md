@@ -52,6 +52,12 @@
 
 自管持久化时，损坏的工具参数会让直接序列化 `result.Messages` 或 `session.History()` 失败，合法 JSON 中的空白也可能被重写。[历史编解码示例](../history_codec_example_test.go)将每批消息的参数按字节保存，恢复后再交给 `RunWith`。存储 Session 时另存各 Turn 的 Run ID。该示例使用独立的应用格式，包含原始正文和参数，Base64 不提供脱敏或加密。
 
+## 模型输入的采集边界
+
+每一步，Loop 将运行前的历史和本次运行新增的消息按顺序合并，连同 `System` 和已注册的工具定义交给 `Model.Generate`。当前没有按 Step 自定义上下文构建逻辑的选项。直接调用时可以在运行前选择传入的 `History`，保留完整的工具请求与结果配对。
+
+开启 `ModelInput` 采集后，`ModelCall.Input` 对应 Loop 交给 `Generate` 的请求快照。包装层或适配器对请求副本的修改不会写回历史或这份快照。例如，包装层只向下游转发最后一条消息时，采集内容仍可能包含全部历史。若需验证压缩后的指令或具体 HTTP 请求，由应用在转发处按需采集、脱敏，并按 Run ID 和记录 ID [关联外部证据](evaluation.md#准备输入)。
+
 ## 对照事件和记录
 
 事件按单次运行内的发生顺序交付，使用 `RunID`、`StepID` 和 `RecordID` 定位记录。模型适配器返回后，Loop 按报告顺序发出 `AttemptReported`，随后发出 `ModelFinished`。事件时间表示交付时刻，提供商请求的时间见 Attempt。

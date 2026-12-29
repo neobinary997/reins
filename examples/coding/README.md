@@ -39,10 +39,10 @@ go test -count=1 -run '^TestBatch(CodingAgent|SharedProjectDetectsResidue)$' -v 
 
 ### 上下文压缩对比
 
-[上下文实验](../../docs/context-compression.md)比较完整保留、按批次裁剪和只在文件改写后裁剪三种策略。三个任务分别验证 CSV 修复、只读追问和改写前后对照。最后一项特意要求还原旧文件里的记录，离线测试应检出两种裁剪策略都丢失了这条记录。
+[上下文实验](../../docs/context-compression.md)比较完整保留、按批次裁剪、改写后裁剪和可恢复裁剪。前三种策略沿用上轮规则。第四种在成功改写且新版全文仍可见时，将旧正文换成引用。模型可用 [`read_snapshot`](recovery_test.go) 取回本次运行的旧版。离线测试覆盖 CSV 修复、只读追问和改写前后对照，最后一项预期只有完整保留和可恢复裁剪能还原两条记录。
 
 ```sh
-go test -count=1 -v -run '^Test(OmitOldReads|OmitReplacedReads|ContextCompression)$' ./examples/coding
+go test -count=1 -v -run '^Test(OmitOldReads|OmitReplacedReads|ReadSnapshots.*|ContextCompression)$' ./examples/coding
 ```
 
 使用百炼的步骤和请求上限见[复测方法](../../docs/context-compression.md#复测方法)。

@@ -126,7 +126,7 @@ func firstModelCall(steps []trace.Step) eval.Verdict {
 	}
 }
 
-func runCSV(ctx context.Context, p project, model reins.Model, input string) (trace.Run, error) {
+func runCSV(ctx context.Context, p project, model reins.Model, input string, extra ...reins.Tool) (trace.Run, error) {
 	if p.isolated {
 		p.progress.report("checking Docker sandbox")
 		if err := p.preflight(ctx); err != nil {
@@ -135,7 +135,7 @@ func runCSV(ctx context.Context, p project, model reins.Model, input string) (tr
 	}
 	ctx, abort := context.WithCancelCause(ctx)
 	defer abort(nil)
-	agent, err := reins.New(model, p.tools(abort)...)
+	agent, err := reins.New(model, append(p.tools(abort), extra...)...)
 	if err != nil {
 		return trace.Run{}, err
 	}

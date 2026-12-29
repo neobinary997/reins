@@ -20,7 +20,7 @@ import (
 // The loop gives Generate an isolated snapshot. Keep the latest tool batch
 // intact and match IDs only within the assistant message that issued them.
 func omitOldReads(messages []reins.Message) int {
-	return omitReads(messages, len(messages), false)
+	return omitReads(messages, len(messages), false, nil)
 }
 
 func successfulResult(r *reins.ToolResult) bool {
@@ -30,6 +30,10 @@ func successfulResult(r *reins.ToolResult) bool {
 // write_file replaces only parser.go in this project. The latest write must
 // still carry its full argument and its own positive acknowledgement.
 func omitReplacedReads(messages []reins.Message) int {
+	return replaceReads(messages, nil)
+}
+
+func replaceReads(messages []reins.Message, marker func(string) string) int {
 	for i := len(messages) - 1; i >= 0; i-- {
 		calls := messages[i].Calls
 		for j := len(calls) - 1; j >= 0; j-- {
@@ -45,7 +49,7 @@ func omitReplacedReads(messages []reins.Message) int {
 			for k := i + 1; k < len(messages) && messages[k].Role == reins.RoleTool; k++ {
 				r := messages[k].Result
 				if successfulResult(r) && r.CallID == c.ID && r.Content == "Updated parser.go" {
-					return omitReads(messages, k, true)
+					return omitReads(messages, k, true, marker)
 				}
 			}
 			return 0
@@ -54,7 +58,7 @@ func omitReplacedReads(messages []reins.Message) int {
 	return 0
 }
 
-func omitReads(messages []reins.Message, before int, parserOnly bool) int {
+func omitReads(messages []reins.Message, before int, parserOnly bool, marker func(string) string) int {
 	last := -1
 	for i, m := range messages {
 		if len(m.Calls) > 0 {
@@ -82,7 +86,11 @@ func omitReads(messages []reins.Message, before int, parserOnly bool) int {
 						break
 					}
 				}
-				r.Content = "[omitted]"
+				if marker != nil {
+					r.Content = marker(r.Content)
+				} else {
+					r.Content = "[omitted]"
+				}
 				omitted++
 				break
 			}
@@ -132,12 +140,12 @@ client-409,"Lo, Ari"`
 
 // Seed both follow-ups with actual tool results from the isolated project.
 // The measured run can read the current files but cannot undo the rewrite.
-func lookupRun(ctx context.Context, p project, m reins.Model, task eval.Case) (trace.Run, error) {
+func lookupRun(ctx context.Context, p project, m reins.Model, task eval.Case, extra ...reins.Tool) (trace.Run, error) {
 	tools := make(map[string]reins.Tool)
 	for _, tool := range p.tools(nil) {
 		tools[tool.Definition.Name] = tool
 	}
-	agent, err := reins.New(m, tools["read_file"])
+	agent, err := reins.New(m, append([]reins.Tool{tools["read_file"]}, extra...)...)
 	if err != nil {
 		return trace.Run{}, err
 	}
@@ -218,18 +226,28 @@ func scriptedRevision(_ context.Context, req reins.Request) (reins.Reply, error)
 	if err := json.Unmarshal(req.Messages[3].Calls[0].Arguments, &args); err != nil {
 		return reins.Reply{}, err
 	}
-	before := example(req.Messages[2].Result.Content)
+	original := req.Messages[2].Result.Content
+	if ref, ok := strings.CutPrefix(original, snapshotPrefix); ok {
+		last := req.Messages[len(req.Messages)-1].Result
+		if last == nil {
+			return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{{
+				ID: "restore", Name: "read_snapshot", Arguments: json.RawMessage(strings.TrimSuffix(ref, ")")),
+			}}}, nil
+		}
+		original = last.Content
+	}
+	before := example(original)
 	after := example(args["content"])
 	return reins.Reply{FinishReason: reins.FinishStop, Text: before + "\n" + after}, nil
 }
 
-var contextVariants = []string{"full", "compact", "replaced"}
+var contextVariants = []string{"full", "compact", "replaced", "recoverable"}
 
 func TestContextCompression(t *testing.T) {
 	compareContext(t, nil, 0)
 }
 
-// Each order runs nine fresh samples with at most 3*(8+3+3) requests.
+// Each order runs twelve fresh samples with at most 4*(8+3+3) requests.
 func TestLiveContextCompression(t *testing.T) {
 	if os.Getenv("REINS_TEST_CONTEXT_LIVE") != "1" {
 		t.Skip("requires explicit opt-in, Docker and model credentials")
@@ -262,13 +280,13 @@ func contextSuite(live *reins.Model) batch.Suite {
 		}
 		return eval.Verdict{Status: status, Reason: "stop reason: " + string(in.Trace.StopReason)}, nil
 	}}
-	suite := batch.Suite{Revision: "context-v2-scripted", Cases: []batch.Case{
+	suite := batch.Suite{Revision: "context-v3-scripted", Cases: []batch.Case{
 		{Task: eval.Case{ID: "csv", Input: task}, Checks: append(csvChecks(), completed), Required: []string{"completed", "TestCSV", "TestCompatibility"}},
 		{Task: eval.Case{ID: "lookup", Input: lookupTask}, Checks: []eval.Check{eval.OutputEquals(lookupAnswer), completed}, Required: []string{"completed", "output_equals"}},
 		{Task: eval.Case{ID: "revision", Input: revisionTask}, Checks: []eval.Check{eval.OutputEquals(revisionAnswer), completed}, Required: []string{"completed", "output_equals"}},
 	}}
 	if live != nil {
-		suite.Revision = "context-v2-docker-" + live.Name
+		suite.Revision = "context-v3-docker-" + live.Name
 	}
 	return suite
 }
@@ -312,6 +330,11 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 		if live != nil {
 			m = *live
 		}
+		var snapshots readSnapshots
+		var extra []reins.Tool
+		if s.Variant == "recoverable" {
+			extra = []reins.Tool{snapshots.tool()}
+		}
 		generate := m.Generate
 		var sizes, edits []int
 		m.Generate = func(ctx context.Context, req reins.Request) (reins.Reply, error) {
@@ -321,6 +344,16 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 				n = omitOldReads(req.Messages)
 			case "replaced":
 				n = omitReplacedReads(req.Messages)
+			case "recoverable":
+				n = snapshots.compress(req.Messages)
+				// Keep requests identical to full until a snapshot exists.
+				isSnapshot := func(tool reins.ToolDefinition) bool { return tool.Name == "read_snapshot" }
+				if len(snapshots.byRef) == 0 {
+					req.Tools = slices.DeleteFunc(req.Tools, isSnapshot)
+				}
+				if live == nil && slices.ContainsFunc(req.Tools, isSnapshot) != (n > 0) {
+					t.Errorf("%s: snapshot tool visibility disagrees with archived reads", s.Task.ID)
+				}
 			}
 			data, err := json.Marshal(req)
 			if err != nil {
@@ -333,11 +366,12 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 			var r trace.Run
 			var err error
 			if s.Task.ID != "csv" {
-				r, err = lookupRun(ctx, p, m, s.Task)
+				r, err = lookupRun(ctx, p, m, s.Task, extra...)
 			} else {
-				r, err = runCSV(ctx, p, m, s.Task.Input)
+				r, err = runCSV(ctx, p, m, s.Task.Input, extra...)
 			}
-			t.Logf("%s %s run=%s bytes=%v omitted=%v", s.Variant, s.Task.ID, r.ID, sizes, edits)
+			t.Logf("%s %s run=%s bytes=%v omitted=%v snapshots=%d restored=%d restored_bytes=%d",
+				s.Variant, s.Task.ID, r.ID, sizes, edits, len(snapshots.byRef), snapshots.restored, snapshots.bytes)
 			// A failed preflight or model request must not start a paid follow-up.
 			if err != nil && live != nil {
 				stop(err)
@@ -354,6 +388,12 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 					}
 				case "revision":
 					want = []int{1}
+					if s.Variant == "recoverable" {
+						want = []int{1, 1}
+						if snapshots.restored != 1 || snapshots.bytes != len(src)+len(padding) {
+							t.Error("expected the exact original file to be retrieved once")
+						}
+					}
 				}
 				if s.Variant == "full" {
 					clear(want)
@@ -382,7 +422,11 @@ func logContextSamples(t *testing.T, r batch.Result) {
 		for _, step := range s.Input.Trace.Steps {
 			var names []string
 			for _, tool := range step.ToolCalls {
-				names = append(names, displayTool(tool.Name))
+				if tool.Name == "read_snapshot" {
+					names = append(names, tool.Name)
+				} else {
+					names = append(names, displayTool(tool.Name))
+				}
 			}
 			for _, a := range step.ModelCall.Attempts {
 				if a.InputTokens != nil && a.OutputTokens != nil {
@@ -440,7 +484,7 @@ func compareContext(t *testing.T, live *reins.Model, first int) {
 	for variant, result := range results {
 		for _, s := range result.Samples {
 			want := eval.CasePassed
-			if s.CaseID == "revision" && variant != "full" {
+			if s.CaseID == "revision" && (variant == "compact" || variant == "replaced") {
 				want = eval.CaseFailed
 			}
 			if s.Outcome != want || s.StopReason != trace.Completed {

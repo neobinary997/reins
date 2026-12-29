@@ -9,6 +9,31 @@ go test -count=1 -run '^ExampleAgent_Resume$' -v .
 go test -count=1 -run '^TestCheckpointResumeAcrossProcesses$' -v .
 ```
 
+## 分进程体验
+
+[命令行示例](../examples/approval/main.go)使用预设模型模拟预约一本书，不会访问真实图书馆或调用在线模型。每条命令结束后进程都会退出。先启动任务并查看申请。
+
+```sh
+dir=$(mktemp -d)
+id=$(go run ./examples/approval -dir "$dir" start)
+go run ./examples/approval -dir "$dir" inspect "$id"
+```
+
+确认看到 `reserve_book` 和书名后，运行下面两条命令。想拒绝时将 `approve` 换成 `reject`。同一 ID 只能决定一次。
+
+```sh
+next=$(go run ./examples/approval -dir "$dir" approve "$id")
+go run ./examples/approval -dir "$dir" inspect "$next"
+```
+
+示例特意在工具步骤结束后再交接一次。用新 ID 继续，查看最终答复和累计工具执行次数。批准应为一次，拒绝应为零次，Run ID 与第一条申请的步骤 ID 前缀一致。
+
+```sh
+go run ./examples/approval -dir "$dir" continue "$next"
+```
+
+等待期间只需保存目录路径与当前 ID。换终端时重新设置对应变量。体验结束后可清理本次示例专用的临时目录。
+
 ## 请求审批
 
 应用先创建私有目录，或指定一个由 SDK 创建的新目录。在通常的 [RunWith](execution.md#配置一次运行) 选项中加入存储和工具策略。

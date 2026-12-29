@@ -172,7 +172,7 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 
 在 `RunOptions.Checkpoints` 配置私有存储。工具需要人工审批时，`CheckTool` 返回 `false, reins.ErrApprovalRequired`。保存成功后，应用记下 `result.Pause.ID` 就可以退出。另一个进程用 `reins.InspectCheckpoint` 查看请求，再用 `agent.Resume` 或 `session.Resume` 批准或拒绝这一条。设置 `PauseAfterStep` 也可以在完成一批工具后主动暂停。
 
-检查点包含原始正文，同一个 ID 只能领取一次。仅支持从保存成功的暂停点继续。参见[使用方法与故障边界](docs/checkpoints.md)、[离线示例](checkpoint_example_test.go)和[跨进程竞争测试](checkpoint_process_test.go)。
+检查点包含原始正文，同一个 ID 只能领取一次。仅支持从保存成功的暂停点继续。参见[分进程体验批准和拒绝](docs/checkpoints.md#分进程体验)、[Go 接入示例](checkpoint_example_test.go)和[跨进程竞争测试](checkpoint_process_test.go)。
 
 ### 离线评测一次运行
 

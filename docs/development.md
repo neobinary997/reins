@@ -6,7 +6,8 @@
 
 - 新增公开能力时，先从包外写出最短的调用路径。用带 `Output` 的 Go 示例固定默认用法，用测试覆盖失败和中断。新增可选策略时保留原来的示例一起跑，确认旧调用方仍能按原方式使用。参见 [Run](../example_test.go) 和 [RunWith](../run_example_test.go)。
 - 跨包改动先找出数据的生产者、持有者和消费者。例如给 Trace 增加指针或切片时，连同 [Clone](../trace/clone.go)、[汇总](../trace/summary.go)和[旧记录评测](../eval/checks_test.go)一起检查，明确字段缺失时哪些判断仍然成立。
-- Go 模块路径为 `github.com/neobinary997/reins`。按[包与目录](design.md#包与目录)选择代码归属。执行行为测试放在 `internal/loop`，通过根包的公开 API 验证。会话测试与公开示例保留在根包。运行 `go test ./...` 覆盖所有包。
+- Go 模块路径为 `github.com/neobinary997/reins`。按[包与目录](design.md#包与目录)选择代码归属。执行行为测试放在 `internal/loop`，通过根包的公开 API 验证。会话测试与公开示例保留在根包。
+- `go test ./...` 包含[包依赖检查](../architecture_test.go)。它用 `go list` 核对设计表中各 SDK 包在当前构建环境的模块内直接依赖，排除测试导入和示例应用。新增 SDK 包或调整允许的依赖方向时，同步更新设计表和检查。单独验证可运行 `go test -count=1 -run '^TestSDKDirectDependencies$' .`。使用构建覆盖层时，通过 `GOFLAGS=-overlay=绝对路径` 让测试和子进程读取相同的文件。
 - 可能阻塞的操作显式传递 `context.Context`。保留可用 `errors.Is` 或 `errors.As` 判断的错误原因。运行已开始时，即使出错也要交还已有结果和 Trace。
 
 ## 执行行为测试

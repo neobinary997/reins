@@ -28,6 +28,9 @@ type RunOptions struct {
 	Metadata map[string]string
 	// System supplies the instructions for every model request in this run.
 	System string
+	// History supplies previous messages for a direct Agent.RunWith call.
+	// Result.Messages contains only the new messages. Sessions manage their own history.
+	History []Message
 }
 
 type execution struct {
@@ -45,6 +48,14 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 // RunWith executes a task with per-run options. Exhausting the step budget is
 // a controlled stop, reported by Trace.StopReason rather than a Go error.
 func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Result, error) {
+	opts.History = cloneMessages(opts.History)
+	if err := validateHistory(opts.History); err != nil {
+		return Result{}, err
+	}
+	return a.run(ctx, input, opts)
+}
+
+func (a *Agent) run(ctx context.Context, input string, opts RunOptions) (Result, error) {
 	if opts.MaxSteps < 0 {
 		return Result{}, errors.New("reins: MaxSteps must not be negative")
 	}
@@ -73,7 +84,11 @@ func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Res
 		if err := ctx.Err(); err != nil {
 			return x.finish(ctx, trace.ContextCanceled, err)
 		}
-		req := Request{Messages: result.Messages, Tools: a.definitions, System: opts.System}
+		messages := result.Messages
+		if len(opts.History) > 0 {
+			messages = append(opts.History, result.Messages...)
+		}
+		req := Request{Messages: messages, Tools: a.definitions, System: opts.System}
 		step := trace.Step{
 			Record: trace.Record{ID: fmt.Sprintf("%s/%d", id, number), StartedAt: time.Now(), Status: trace.Running},
 			RunID:  id, Number: number,
@@ -175,14 +190,8 @@ func (reply Reply) valid() bool {
 	if reply.FinishReason != FinishToolCalls {
 		return false
 	}
-	seen := make(map[string]bool, len(reply.Calls))
-	for _, call := range reply.Calls {
-		if call.ID == "" || seen[call.ID] {
-			return false
-		}
-		seen[call.ID] = true
-	}
-	return true
+	_, ok := callIDs(reply.Calls)
+	return ok
 }
 
 func (x *execution) finish(ctx context.Context, reason trace.StopReason, err error) (Result, error) {

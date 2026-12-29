@@ -81,6 +81,34 @@ type Report struct {
 // ErrInvalidInput indicates an unsupported trace, mismatched evidence or invalid checks.
 var ErrInvalidInput = errors.New("eval: invalid input")
 
+// ErrCheckPanic identifies a panic in a synchronous evaluator. The panic
+// payload is not included because it can contain sensitive input.
+var ErrCheckPanic = errors.New("eval: check panicked")
+
+func (check Check) run(ctx context.Context, snapshot Input) (verdict Verdict, err error) {
+	if err := ctx.Err(); err != nil {
+		return Verdict{}, err
+	}
+	defer func() {
+		if recover() != nil {
+			verdict, err = Verdict{}, ErrCheckPanic
+		}
+	}()
+	return check.Evaluate(ctx, snapshot)
+}
+
+func (v Verdict) validate() error {
+	switch v.Status {
+	case Pass, Fail, InsufficientEvidence:
+		if strings.TrimSpace(v.Reason) == "" {
+			return errors.New("eval: missing verdict reason")
+		}
+		return nil
+	default:
+		return errors.New("eval: invalid verdict status")
+	}
+}
+
 // Evaluate runs checks in order. Check failures do not prevent later checks.
 // Invalid input starts no checks. Cancellation returns the partial report.
 func Evaluate(ctx context.Context, in Input, checks ...Check) (Report, error) {
@@ -92,19 +120,12 @@ func Evaluate(ctx context.Context, in Input, checks ...Check) (Report, error) {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		verdict, err := check.Evaluate(ctx, in.clone())
+		verdict, err := check.run(ctx, in.clone())
 		if err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return report, err
 		}
 		if err == nil {
-			switch verdict.Status {
-			case Pass, Fail, InsufficientEvidence:
-				if strings.TrimSpace(verdict.Reason) == "" {
-					err = errors.New("eval: missing verdict reason")
-				}
-			default:
-				err = errors.New("eval: invalid verdict status")
-			}
+			err = verdict.validate()
 		}
 		if err != nil {
 			report.Errors = append(report.Errors, CheckError{Name: check.Name, Err: err})

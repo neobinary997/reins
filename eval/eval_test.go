@@ -127,3 +127,21 @@ func TestCancelEvaluation(t *testing.T) {
 		t.Fatalf("pre-canceled: %v", err)
 	}
 }
+
+func TestPanickingCheck(t *testing.T) {
+	broken := eval.Check{Name: "broken", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
+		in.Trace.Steps[0].Number = 99
+		panic("private data")
+	}}
+	next := eval.Check{Name: "next", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
+		if in.Trace.Steps[0].Number != 1 {
+			t.Fatal("mutated snapshot escaped")
+		}
+		return eval.Verdict{Status: eval.Pass, Reason: "valid step number"}, nil
+	}}
+	report, err := eval.Evaluate(context.Background(), savedInput(), broken, next)
+	if err != nil || len(report.Errors) != 1 || !errors.Is(report.Errors[0].Err, eval.ErrCheckPanic) ||
+		len(report.Results) != 1 || report.Results[0].Name != "next" {
+		t.Fatalf("panic was not isolated: %+v %v", report, err)
+	}
+}

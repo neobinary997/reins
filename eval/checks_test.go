@@ -140,3 +140,72 @@ func TestBudgetWithoutStepRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetWithMissingRecords(t *testing.T) {
+	const archived = `{"ID":"r","Version":1,"StopReason":"completed","Steps":[
+		{"Number":1,"ModelCall":{"FinishReason":"tool_calls","Attempts":[
+			{"Number":1,"InputTokens":10,"OutputTokens":1},
+			{"Number":2,"InputTokens":2,"OutputTokens":1}]}},
+		{"Number":2,"ModelCall":{"FinishReason":"stop","Attempts":[
+			{"Number":1,"InputTokens":3,"OutputTokens":1}]}}
+	]}`
+	for _, tc := range []struct {
+		name            string
+		edit            func(*trace.Run)
+		steps, attempts int
+		input           int64
+		complete        bool
+	}{
+		{"intact", func(*trace.Run) {}, 2, 3, 15, true},
+		{"unnumbered v1", func(r *trace.Run) {
+			for i := range r.Steps {
+				r.Steps[i].Number = 0
+				for j := range r.Steps[i].ModelCall.Attempts {
+					r.Steps[i].ModelCall.Attempts[j].Number = 0
+				}
+			}
+		}, 2, 3, 15, true},
+		{"lost first attempt", func(r *trace.Run) {
+			c := &r.Steps[0].ModelCall
+			c.Attempts = c.Attempts[1:]
+		}, 2, 2, 5, false},
+		{"attempt gap", func(r *trace.Run) { r.Steps[0].ModelCall.Attempts[1].Number = 3 }, 2, 3, 15, false},
+		{"lost first step", func(r *trace.Run) { r.Steps = r.Steps[1:] }, 1, 1, 3, false},
+		{"step gap", func(r *trace.Run) { r.Steps[1].Number = 3 }, 2, 3, 15, false},
+		{"lost final step", func(r *trace.Run) { r.Steps = r.Steps[:1] }, 1, 2, 12, false},
+		{"final output after tools", func(r *trace.Run) {
+			r.Steps = r.Steps[:1]
+			r.Steps[0].ModelCall.FinishReason = ""
+			r.Steps[0].ToolCalls = []trace.ToolCall{{CallID: "a"}}
+			r.StopReason = trace.ContextCanceled
+			r.Output.State = trace.NotCaptured
+		}, 1, 2, 12, false},
+		{"step limit after tools", func(r *trace.Run) {
+			r.Steps = r.Steps[:1]
+			r.StopReason = trace.StepLimit
+		}, 1, 2, 12, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var in eval.Input
+			if err := json.Unmarshal([]byte(archived), &in.Trace); err != nil {
+				t.Fatal(err)
+			}
+			tc.edit(&in.Trace)
+			want := eval.InsufficientEvidence
+			if tc.complete {
+				want = eval.Pass
+			}
+			for i, status := range []eval.Status{want, eval.Fail} {
+				limit := tc.input - int64(i)
+				report, err := eval.Evaluate(context.Background(), in, eval.InputTokenLimit(limit))
+				s := report.Summary
+				if err != nil || len(report.Results) != 1 || report.Results[0].Status != status ||
+					s.Steps != tc.steps || s.ModelCalls != tc.steps || s.Attempts != tc.attempts ||
+					s.Usage.InputTokens != tc.input || s.Usage.OutputTokens != int64(tc.attempts) ||
+					s.Usage.InputComplete != tc.complete || s.Usage.OutputComplete != tc.complete {
+					t.Fatalf("limit %d, want %s: %+v, %v", limit, status, report, err)
+				}
+			}
+		})
+	}
+}

@@ -94,6 +94,45 @@ func TestCodingAgent(t *testing.T) {
 	}
 }
 
+func TestMissingFirstRequest(t *testing.T) {
+	success := trace.Attempt{Number: 1, Record: trace.Record{Status: trace.Succeeded}}
+	timeout := trace.Attempt{Number: 1, Record: trace.Record{Status: trace.Failed, ErrorKind: "timeout"}}
+	retry := success
+	retry.Number = 2
+	later := success
+	later.Number = 3
+	for _, tc := range []struct {
+		name                      string
+		step                      int
+		attempts                  []trace.Attempt
+		wantCall, wantInstruction eval.Status
+	}{
+		{"first", 1, []trace.Attempt{success}, eval.Pass, eval.Pass},
+		{"retry", 1, []trace.Attempt{timeout, retry}, eval.Pass, eval.Pass},
+		{"missing step", 2, []trace.Attempt{success}, eval.InsufficientEvidence, eval.InsufficientEvidence},
+		{"unnumbered step", 0, []trace.Attempt{success}, eval.InsufficientEvidence, eval.InsufficientEvidence},
+		{"missing attempt", 1, []trace.Attempt{retry}, eval.InsufficientEvidence, eval.Pass},
+		{"missing retry", 1, []trace.Attempt{timeout, later}, eval.InsufficientEvidence, eval.Pass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call := trace.ModelCall{Attempts: tc.attempts, Input: trace.Content{
+				State: trace.Complete, Text: `{"Messages":[{"Role":"user","Text":"task"}]}`,
+			}}
+			in := eval.Input{Case: eval.Case{Input: "task"}, Trace: trace.Run{
+				Version: 1, Record: trace.Record{ID: "r"}, Steps: []trace.Step{{Number: tc.step, ModelCall: call}},
+			}}
+			report, err := evaluate(context.Background(), in)
+			got := make(map[string]eval.Status)
+			for _, result := range report.Results {
+				got[result.Name] = result.Status
+			}
+			if err != nil || got["first_model_call"] != tc.wantCall || got["instruction"] != tc.wantInstruction {
+				t.Fatalf("unexpected checks: %+v, %v", report, err)
+			}
+		})
+	}
+}
+
 func TestFileBoundary(t *testing.T) {
 	p, err := prepare(t.TempDir(), false)
 	if err != nil {

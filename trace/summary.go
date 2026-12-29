@@ -19,8 +19,9 @@ type Summary struct {
 
 // Usage totals known tokens across visible attempts, including failed ones.
 // Each direction is complete only if every model call reports attempts and
-// every attempt reports a nonnegative count for that direction. Overflow
-// saturates the affected total and marks that direction incomplete.
+// every attempt reports a nonnegative count for that direction. Detectable
+// gaps make both totals incomplete. Overflow saturates the affected total
+// and marks that direction incomplete.
 type Usage struct {
 	InputTokens    int64
 	OutputTokens   int64
@@ -37,7 +38,12 @@ func (r Run) Summary() Summary {
 	if !r.StartedAt.IsZero() && !r.EndedAt.IsZero() && !r.EndedAt.Before(r.StartedAt) {
 		s.Duration = r.EndedAt.Sub(r.StartedAt)
 	}
-	for _, step := range r.Steps {
+	var missingRecords, lastRequestedTools bool
+	for i, step := range r.Steps {
+		// Older records can omit numbers. Explicit ordinals are one-based.
+		if step.Number != 0 && step.Number != i+1 {
+			missingRecords = true
+		}
 		s.ToolCalls += len(step.ToolCalls)
 		for _, tool := range step.ToolCalls {
 			if !tool.StartedAt.IsZero() {
@@ -49,19 +55,24 @@ func (r Run) Summary() Summary {
 			continue
 		}
 		s.ModelCalls++
+		lastRequestedTools = len(step.ToolCalls) > 0 || call.FinishReason == "tool_calls"
 		s.Attempts += len(call.Attempts)
 		if len(call.Attempts) == 0 {
-			s.Usage.InputComplete = false
-			s.Usage.OutputComplete = false
+			missingRecords = true
 		}
-		for _, attempt := range call.Attempts {
+		for j, attempt := range call.Attempts {
+			if attempt.Number != 0 && attempt.Number != j+1 {
+				missingRecords = true
+			}
 			addTokens(&s.Usage.InputTokens, &s.Usage.InputComplete, attempt.InputTokens)
 			addTokens(&s.Usage.OutputTokens, &s.Usage.OutputComplete, attempt.OutputTokens)
 		}
 	}
-	// A final reply or terminal model decision can survive deletion of all
-	// step records. Preserve observed counts without asserting zero usage.
-	if s.ModelCalls == 0 && (produced(r.Output) || r.StopReason.requiresModel()) {
+	// A final answer requires a separate decision after any tool batch.
+	// Preserve visible counts even if that decision or all calls are missing.
+	finalAnswer := produced(r.Output) || r.StopReason == Completed
+	if missingRecords || (s.ModelCalls == 0 && r.StopReason.requiresModel()) ||
+		(finalAnswer && (s.ModelCalls == 0 || lastRequestedTools)) {
 		s.Usage.InputComplete, s.Usage.OutputComplete = false, false
 	}
 	return s

@@ -43,8 +43,8 @@ func ExampleEvaluate() {
 		}
 	}}
 	instruction := eval.Check{Name: "instruction", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
-		if len(in.Trace.Steps) == 0 {
-			return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "no step recorded"}, nil
+		if len(in.Trace.Steps) == 0 || in.Trace.Steps[0].Number != 1 {
+			return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first step unavailable"}, nil
 		}
 		text, ok := eval.CompleteText(in.Trace.Steps[0].ModelCall.Input)
 		if !ok {

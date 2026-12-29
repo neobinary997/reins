@@ -37,22 +37,30 @@ func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 	}
 	return eval.Evaluate(ctx, in, check("TestCSV"), check("TestCompatibility"), eval.Check{
 		Name: "first_model_call", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
-			if len(in.Trace.Steps) == 0 || len(in.Trace.Steps[0].ModelCall.Attempts) == 0 {
-				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "no attempt recorded"}, nil
+			if len(in.Trace.Steps) == 0 || in.Trace.Steps[0].Number != 1 {
+				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first step unavailable"}, nil
 			}
 			attempts := in.Trace.Steps[0].ModelCall.Attempts
+			if len(attempts) == 0 || attempts[0].Number != 1 {
+				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first attempt unavailable"}, nil
+			}
 			first := attempts[0]
 			if first.Status == trace.Succeeded {
 				return eval.Verdict{Status: eval.Pass, Reason: "first request succeeded"}, nil
 			}
-			if first.ErrorKind == "timeout" && len(attempts) == 2 && attempts[1].Status == trace.Succeeded {
-				return eval.Verdict{Status: eval.Pass, Reason: "timeout recovered after one retry"}, nil
+			if first.ErrorKind == "timeout" && len(attempts) == 2 {
+				if attempts[1].Number != 2 {
+					return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first retry unavailable"}, nil
+				}
+				if attempts[1].Status == trace.Succeeded {
+					return eval.Verdict{Status: eval.Pass, Reason: "timeout recovered after one retry"}, nil
+				}
 			}
 			return eval.Verdict{Status: eval.Fail, Reason: "first request failed: " + first.ErrorKind}, nil
 		}},
 		eval.Check{Name: "instruction", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
-			if len(in.Trace.Steps) == 0 {
-				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "no model request"}, nil
+			if len(in.Trace.Steps) == 0 || in.Trace.Steps[0].Number != 1 {
+				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first step unavailable"}, nil
 			}
 			text, ok := eval.CompleteText(in.Trace.Steps[0].ModelCall.Input)
 			if !ok {

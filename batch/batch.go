@@ -1,4 +1,4 @@
-// Package batch runs evaluations in order using an environment supplied by
+// Package batch runs evaluations in rounds using an environment supplied by
 // the application for each case in each round. It has no model or storage dependencies.
 package batch
 
@@ -37,7 +37,8 @@ type Options struct {
 	Variant string
 	// Repeats is the total number of rounds. Zero selects one round.
 	Repeats int
-	// Parallelism accepts 0 or 1 for serial execution.
+	// Parallelism limits concurrent samples from Prepare through Close within
+	// each round. Zero and one select serial execution.
 	Parallelism int
 	// Timeout covers preparation through evaluation. Zero uses the parent deadline.
 	Timeout time.Duration
@@ -57,12 +58,13 @@ type Sample struct {
 // Prepare creates a fresh environment for each sample, including repeated cases.
 // The application must reset mutable resources and callback state. A non-nil
 // Close is called even on error. Prepare owns resources until it returns.
+// Shared callbacks and checks must be concurrency-safe when Parallelism > 1.
 type Prepare func(context.Context, Sample) (Environment, error)
 
 // Environment owns one sample's mutable state. Run must return the trace of
 // the run it started, including on error. Return a zero trace.Run and an error
 // if no run started. Collect optionally obtains independent evidence after Run
-// returns without an error. A non-nil Close runs once before the next sample.
+// returns without an error. A non-nil Close runs once before releasing the slot.
 type Environment struct {
 	Run     func(context.Context) (trace.Run, error)
 	Collect func(ctx context.Context, runID string) ([]eval.Evidence, error)
@@ -73,7 +75,8 @@ type Environment struct {
 var ErrCallbackPanic = errors.New("batch: environment callback panicked")
 
 // Run validates the entire suite before invoking any callbacks, then executes
-// each round in suite order. Ordinary sample errors are recorded in Result.Samples.
+// one round at a time. Results are in suite order even with parallel execution.
+// Ordinary sample errors are recorded in Result.Samples.
 // Cancellation, invalid data, environment panics and cleanup errors stop scheduling
 // and return the available result. Callbacks must cooperate with cancellation.
 func Run(ctx context.Context, suite Suite, opts Options, prepare Prepare) (Result, error) {
@@ -102,13 +105,9 @@ func Run(ctx context.Context, suite Suite, opts Options, prepare Prepare) (Resul
 			Status: NotStarted, Outcome: eval.CaseUnknown,
 		}
 	}
-	// Run IDs belong to the whole batch, including runs that produced no report.
-	runs := make(map[string]bool)
-	for i := range result.Samples {
-		if ctx.Err() != nil {
-			break
-		}
-		err = result.Samples[i].execute(ctx, opts, cases[i%len(cases)], prepare, runs)
+	sched := scheduler{runs: make(map[string]bool)}
+	for start := 0; start < len(result.Samples) && ctx.Err() == nil; start += len(cases) {
+		err = sched.round(ctx, opts, cases, result.Samples[start:start+len(cases)], prepare)
 		if err != nil {
 			break
 		}
@@ -126,8 +125,8 @@ func freeze(suite Suite, opts Options, prepare Prepare) ([]Case, []eval.CaseSpec
 	if opts.Repeats < 0 {
 		return nil, nil, fmt.Errorf("%w: repeats must be nonnegative", eval.ErrInvalidInput)
 	}
-	if opts.Parallelism < 0 || opts.Parallelism > 1 {
-		return nil, nil, fmt.Errorf("%w: only serial execution is supported", eval.ErrInvalidInput)
+	if opts.Parallelism < 0 {
+		return nil, nil, fmt.Errorf("%w: parallelism must be nonnegative", eval.ErrInvalidInput)
 	}
 	cases := slices.Clone(suite.Cases)
 	plan := make([]eval.CaseSpec, len(cases))

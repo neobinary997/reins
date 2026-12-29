@@ -30,7 +30,7 @@ func (s *SampleResult) record(stage Stage, err error) {
 	}
 }
 
-func (s *SampleResult) execute(parent context.Context, opts Options, c Case, prepare Prepare, runs map[string]bool) (fatal error) {
+func (s *SampleResult) execute(parent context.Context, opts Options, c Case, prepare Prepare, sched *scheduler) (fatal error) {
 	ctx := parent
 	if opts.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -40,6 +40,11 @@ func (s *SampleResult) execute(parent context.Context, opts Options, c Case, pre
 	stage := StagePrepare
 	var env Environment
 	defer func() {
+		// Block new assignments before a possibly slow cleanup. Other workers
+		// finish their current samples under their original contexts.
+		if fatal != nil {
+			sched.stop()
+		}
 		// Freeze the sample's cancellation state before starting cleanup.
 		done := ctx.Err()
 		if done != nil && (len(s.Errors) == 0 || !errors.Is(s.Errors[len(s.Errors)-1].Err, done)) {
@@ -47,6 +52,9 @@ func (s *SampleResult) execute(parent context.Context, opts Options, c Case, pre
 		}
 		if env.Close != nil {
 			err := cleanup(ctx, opts.CleanupTimeout, env.Close)
+			if err != nil {
+				sched.stop()
+			}
 			s.record(StageClose, err)
 			fatal = errors.Join(fatal, err)
 		}
@@ -101,10 +109,9 @@ func (s *SampleResult) execute(parent context.Context, opts Options, c Case, pre
 	if err := s.Input.Validate(); err != nil {
 		return s.invalid(stage, err)
 	}
-	if runs[run.ID] {
+	if !sched.reserve(run.ID) {
 		return s.invalid(stage, fmt.Errorf("%w: duplicate run ID", eval.ErrInvalidInput))
 	}
-	runs[run.ID] = true
 
 	if runErr == nil && env.Collect != nil && ctx.Err() == nil {
 		stage = StageCollect

@@ -45,7 +45,6 @@ func TestBatchValidatesBeforePrepare(t *testing.T) {
 			o.Repeats = math.MaxInt
 		}},
 		{"negative parallelism", func(_ *batch.Suite, o *batch.Options) { o.Parallelism = -1 }},
-		{"parallel", func(_ *batch.Suite, o *batch.Options) { o.Parallelism = 2 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			suite := lifecycleSuite(eval.OutputEquals("ok"))

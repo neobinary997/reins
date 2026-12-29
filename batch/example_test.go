@@ -10,7 +10,7 @@ import (
 	"github.com/neobinary997/reins/trace"
 )
 
-func ExampleRun() {
+func inventory() (batch.Suite, batch.Prepare) {
 	// The read-only lookup can share an agent across samples.
 	stock := map[string]string{"tea": "7", "coffee": "3"}
 	agent, err := reins.New(reins.Model{
@@ -36,6 +36,11 @@ func ExampleRun() {
 			return r.Trace, err
 		}}, nil
 	}
+	return suite, prepare
+}
+
+func ExampleRun() {
+	suite, prepare := inventory()
 	result, err := batch.Run(context.Background(), suite, batch.Options{ID: "base", Variant: "catalog-v1"}, prepare)
 	if err != nil {
 		panic(err)
@@ -52,6 +57,24 @@ func ExampleRun() {
 	// base/1 2
 	// tea completed pass
 	// coffee completed fail
+}
+
+func ExampleRun_parallel() {
+	suite, prepare := inventory()
+	opts := batch.Options{ID: "base", Variant: "catalog-v1", Parallelism: 2, Repeats: 2}
+	result, err := batch.Run(context.Background(), suite, opts, prepare)
+	if err != nil {
+		panic(err)
+	}
+	// Completion order can vary. Samples always follow round and suite order.
+	for _, s := range result.Samples {
+		fmt.Println(s.Round, s.CaseID, s.Outcome)
+	}
+	// Output:
+	// 1 tea pass
+	// 1 coffee fail
+	// 2 tea pass
+	// 2 coffee fail
 }
 
 func captureOutput(_ context.Context, item reins.CaptureItem) trace.Content {

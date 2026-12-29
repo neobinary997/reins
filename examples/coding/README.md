@@ -31,7 +31,7 @@ go test -count=1 -run '^TestBatch(CodingAgent|SharedProjectDetectsResidue)$' -v 
 
 [`TestBatchCodingAgent`](batch_test.go) 在每版上调用一次 [`batch.Run`](../../docs/batch.md)，每轮依次执行 CSV 修复和只读查询。`Repeats: 3` 时，每版共 6 个样本。每次修复都从初始项目复制源码，重新创建预设模型，检查目录中没有上一轮的标记文件和隐藏测试。[`runCSV` 和 `collectCSV`](acceptance.go) 分别执行 Agent 和独立测试。采集阶段写入标记，清理完成后父目录应为空。只读查询复用不可变数据和 Agent，直接检查对查询工具结果的回答。
 
-两版分别用 `result.Experiment(round)` 取出同一轮的实验。连续两次离线比较，每轮都应找到一例 `TestCompatibility` 回归和一例两版均通过的查询。比较期间模型、查询工具和独立验收的调用次数保持不变。
+项目清理后，测试将两版结果分别通过 [`result.Archive()`](../../docs/batch.md#多轮归档) 写入 JSON，再解码并调用 `Restore()`，按轮核对实验和 Run ID。连续两次调用 [`batch.Compare`](../../docs/batch.md#跨轮统计比较)，两份比较结果应完全一致。每轮都应找到一例 `TestCompatibility` 回归和一例两版均通过的查询。三轮汇总有 6 个配对，基线通过 6 个，候选通过 3 个。比较期间模型、查询工具和独立验收的调用次数保持不变。
 
 对照测试 `TestBatchSharedProjectDetectsResidue` 让三轮修复共用目录。第一轮写入标记并安装隐藏测试，后两轮都应在应用的 `Prepare` 阶段发现残留并跳过 Run。移除标记后，单独留下的隐藏测试也应被识别。SDK 负责调度和调用清理函数，应用负责重置目录和检查初始状态。
 

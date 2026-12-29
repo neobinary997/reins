@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -61,7 +62,7 @@ func testBatchCodingAgent(t *testing.T, repeats int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runBatch := func(variant, repair string) []eval.Experiment {
+	runBatch := func(variant, repair string) batch.Result {
 		t.Helper()
 		prepareSample := func(_ context.Context, s batch.Sample) (batch.Environment, error) {
 			if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
@@ -128,31 +129,60 @@ func testBatchCodingAgent(t *testing.T, repeats int) {
 		if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
 			t.Fatalf("project cleanup: %v %v", entries, err)
 		}
-		experiments := make([]eval.Experiment, repeats)
-		for i := range experiments {
+		archive, err := result.Archive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved batch.Archive
+		if err := json.Unmarshal(data, &saved); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := saved.Restore()
+		if err != nil || len(restored.Samples) != len(result.Samples) {
+			t.Fatalf("restored %s: %d samples, %v", variant, len(restored.Samples), err)
+		}
+		for i := range repeats {
 			csv, lookup := result.Samples[2*i], result.Samples[2*i+1]
 			if csv.Round != i+1 || lookup.Round != i+1 || csv.CaseID != "csv" || lookup.CaseID != "query" ||
 				csv.Report.Summary.ToolsStarted != 4 || csv.Report.Summary.Attempts != 5 || statuses(*csv.Report)["TestCSV"] != eval.Pass {
 				t.Fatalf("unexpected round %d: %+v %+v", i+1, csv, lookup)
 			}
-			experiment, err := result.Experiment(i + 1)
+			experiment, err := restored.Experiment(i + 1)
 			if err != nil || experiment.ID != fmt.Sprintf("%s/%d", variant, i+1) || len(experiment.Cases) != 2 || len(experiment.Reports) != 2 ||
 				experiment.Reports[0].RunID != csv.RunID || experiment.Reports[1].RunID != lookup.RunID {
 				t.Fatalf("experiment: %+v %v", experiment, err)
 			}
-			experiments[i] = experiment
 		}
-		return experiments
+		return restored
 	}
 	base := runBatch("compatible", "fixed.go")
 	candidate := runBatch("regression", "broken.go")
-	for range 2 {
-		for i := range base {
-			diff, err := eval.Compare(base[i], candidate[i])
-			if err != nil || len(diff.Cases) != 2 || diff.Totals.Regressed != 1 || diff.Totals.BothPassed != 1 {
-				t.Fatalf("comparison: %+v %v", diff, err)
+	var first batch.Comparison
+	for pass := range 2 {
+		comparison, err := batch.Compare(base, candidate)
+		want := eval.Totals{Planned: 2 * repeats, Regressed: repeats, BothPassed: repeats}
+		if err != nil || len(comparison.Rounds) != repeats || comparison.Totals != want {
+			t.Fatalf("batch comparison: %+v %v", comparison, err)
+		}
+		if pass == 0 {
+			first = comparison
+		} else if !reflect.DeepEqual(first, comparison) {
+			t.Fatal("repeated comparison changed the results")
+		}
+		for i, diff := range comparison.Rounds {
+			if len(diff.Cases) != 2 || diff.Totals.Regressed != 1 || diff.Totals.BothPassed != 1 ||
+				diff.BaselineID != fmt.Sprintf("compatible/%d", i+1) || diff.CandidateID != fmt.Sprintf("regression/%d", i+1) {
+				t.Fatalf("round %d: %+v", i+1, diff)
 			}
 			csv, query := diff.Cases[0], diff.Cases[1]
+			if csv.Baseline.RunID != base.Samples[2*i].RunID || csv.Candidate.RunID != candidate.Samples[2*i].RunID ||
+				query.Baseline.RunID != base.Samples[2*i+1].RunID || query.Candidate.RunID != candidate.Samples[2*i+1].RunID {
+				t.Fatalf("wrong run IDs in round %d: %+v", i+1, diff.Cases)
+			}
 			if csv.CaseID != "csv" || csv.Change != eval.Regressed || query.CaseID != "query" || query.Change != eval.BothPassed ||
 				!slices.Contains(csv.Checks, eval.CheckComparison{
 					Name: "TestCompatibility", Required: true, Baseline: eval.CheckPassed, Candidate: eval.CheckFailed,

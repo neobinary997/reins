@@ -3,6 +3,7 @@
 <p align="center"><strong>Run agents in Go. Trace each step. Catch regressions.</strong></p>
 
 <p align="center">
+  <a href="docs/principles.md">架构原则</a> ·
   <a href="docs/design.md">核心设计</a> ·
   <a href="docs/design.md#trace-v1">Trace 契约</a> ·
   <a href="#评测示例">评测示例</a> ·

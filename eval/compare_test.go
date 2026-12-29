@@ -33,6 +33,22 @@ func compareReport(id, run string, status eval.Status) eval.Report {
 	}
 }
 
+func TestExperimentOutcomes(t *testing.T) {
+	e := compareExperiment("a", compareReport("csv", "run", eval.Pass))
+	got, err := e.Outcomes()
+	if err != nil || !reflect.DeepEqual(got, map[string]eval.Outcome{"csv": eval.CasePassed, "json": eval.CaseUnknown}) {
+		t.Fatalf("outcomes = %v, %v", got, err)
+	}
+	e.Reports = append(e.Reports, compareReport("json", "run", eval.Fail))
+	if got, err := e.Outcomes(); !errors.Is(err, eval.ErrInvalidInput) || got != nil {
+		t.Fatalf("accepted a reused run ID: %v, %v", got, err)
+	}
+	e.Reports[1].RunID = "other"
+	if got, err := e.Outcomes(); err != nil || got["json"] != eval.CaseFailed {
+		t.Fatalf("lost failed outcome: %v, %v", got, err)
+	}
+}
+
 func TestCompareByCaseAndCheck(t *testing.T) {
 	base := compareExperiment("a", compareReport("json", "a2", eval.Fail), compareReport("csv", "a1", eval.Pass))
 	next := compareExperiment("b", compareReport("csv", "b1", eval.Fail), compareReport("json", "b2", eval.Pass))

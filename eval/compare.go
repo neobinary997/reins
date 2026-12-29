@@ -28,6 +28,20 @@ type CaseSpec struct {
 	Required []string
 }
 
+// Outcomes validates an experiment and returns one conclusion per planned
+// case under the same rules as Compare. Missing reports yield CaseUnknown.
+func (e Experiment) Outcomes() (map[string]Outcome, error) {
+	plan, err := indexExperiment(e, make(map[string]bool))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]Outcome, len(plan))
+	for id, c := range plan {
+		out[id] = c.result.Outcome
+	}
+	return out, nil
+}
+
 // Comparison pairs planned cases and checks by name in ascending order.
 // It contains no verdict reasons, error text or task content.
 type Comparison struct {

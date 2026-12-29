@@ -13,7 +13,7 @@
 
 **Reins 是一个可嵌入 Go 应用的轻量级 Agent Harness SDK。** 你提供模型和工具，Reins 负责多轮调用、执行控制和会话历史。每次运行都会生成一份执行轨迹（Trace）。你可以结合测试报告等外部证据，反复评测同一份记录，无需再次调用模型或工具。
 
-> **项目状态**　[第一阶段验收](docs/design.md#第一阶段验收标准)已通过，SDK 尚未发布。当前支持单次运行的离线评测和[两组实验的逐例比较](docs/experiments.md)。批量运行、环境重置和重复采样仍由应用组织。
+> **项目状态**　[第一阶段验收](docs/design.md#第一阶段验收标准)已通过，SDK 尚未发布。当前支持单次离线评测、[单轮批量执行](docs/batch.md)和[两组实验的逐例比较](docs/experiments.md)。批量执行按用例顺序进行，应用提供环境的创建和清理函数。
 
 ## 运行 Coding Agent 验收
 
@@ -161,6 +161,7 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 | [`providers/openai`](providers/openai) | 适配 OpenAI Chat Completions | [本地 HTTP 示例](providers/openai/example_test.go) |
 | [`trace`](trace) | 定义事件和 Trace v1，提供快照与用量汇总 | [重试与离线汇总](internal/loop/attempt_test.go) |
 | [`eval`](eval) | 用 Trace 和外部证据评测一次运行，比较两组实验报告 | [离线评测](eval/example_test.go) · [逐例比较](eval/compare_example_test.go) |
+| [`batch`](batch) | 校验用例集，逐例准备、运行、评测和清理，生成一份实验 | [只读查询](batch/example_test.go) · [环境重置](docs/batch.md#环境如何重置) |
 
 文件读写、测试命令、Docker 隔离和 CSV 验收规则都在 [Coding Agent 示例](examples/coding)中。换成其他领域时，应用可以替换模型、工具和检查函数，沿用相同的执行循环。
 
@@ -169,7 +170,7 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 在本仓库根目录运行以下命令。示例和默认测试均可离线执行，OpenAI 示例使用本地 HTTP 服务。
 
 ```sh
-go test -count=1 -run '^Example' -v . ./providers/openai ./eval
+go test -count=1 -run '^Example' -v . ./providers/openai ./eval ./batch
 go test ./...
 go vet ./...
 ```
@@ -191,7 +192,8 @@ go vet ./...
 
 已有两组评测报告时，用 [`eval.Compare`](docs/experiments.md) 按用例 ID 配对，按检查名定位回归。效率均值只纳入两版都通过且该指标数据完整的用例。运行 [CSV 离线比较](examples/coding/README.md#离线比较两份实验)可以看到 `TestCompatibility` 从通过变为失败。
 
-- [ ] 支持[批量用例、环境重置和重复运行](docs/batch.md)，分别评测结果、过程与效率。
+- [x] 支持[单轮批量执行和环境重置](docs/batch.md)，从完整用例计划和已有报告生成 `eval.Experiment`。
+- [ ] 支持重复运行、有限并发和跨轮汇总，分别评测结果、过程与效率。
 - [ ] 在同一任务集上对比模型、提示词和上下文策略。
 - [x] 输出逐用例的改善与回归清单，关联对应的 Trace 和资源消耗。
 

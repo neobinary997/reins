@@ -141,11 +141,17 @@ func Evaluate(ctx context.Context, in Input, checks ...Check) (Report, error) {
 	return report, ctx.Err()
 }
 
-func validate(in Input, checks []Check) error {
+// Validate verifies the trace version, record ownership and evidence bindings
+// without evaluating checks or resolving references.
+func (in Input) Validate() error {
 	if in.Trace.Version != 1 || strings.TrimSpace(in.Trace.ID) == "" {
 		return fmt.Errorf("%w: expected Trace v1 with a run ID", ErrInvalidInput)
 	}
-	if err := in.validateEvidence(); err != nil {
+	return in.validateEvidence()
+}
+
+func validate(in Input, checks []Check) error {
+	if err := in.Validate(); err != nil {
 		return err
 	}
 	seen := make(map[string]bool, len(checks))

@@ -149,7 +149,9 @@ func Compare(baseline, candidate Experiment) (Comparison, error)
 
 ## 验收与范围
 
-比较逻辑位于 `eval`，只读内存中的报告，无文件操作、回调或模型与工具调用。现有包依赖、`eval.Evaluate`、`eval.Report` 和 Trace v1 保持不变。批量运行、环境重置和重复采样由应用组织。一次实验内的每个用例最多一份报告，模型请求的 Attempt 仍只表示单次运行内的请求尝试。
+比较逻辑位于 `eval`，只读内存中的报告，无文件操作、回调或模型与工具调用。只看一版时，`experiment.Outcomes()` 用同样的校验和必选检查规则，按用例 ID 返回结论。缺报告的计划项保留为 `unknown`。
+
+应用也可以用 [`batch.Run`](batch.md) 串行运行一套用例，调用 `result.Experiment(1)` 生成实验。一次实验内的每个用例最多一份报告，模型请求的 Attempt 仍只表示单次运行内的请求尝试。
 
 | 验证 | 覆盖场景 |
 | --- | --- |

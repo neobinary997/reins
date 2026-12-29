@@ -18,6 +18,7 @@ func sdkDependencies() map[string][]string {
 		sdkModule + "/model":            {sdkModule + "/trace"},
 		sdkModule + "/trace":            nil,
 		sdkModule + "/eval":             {sdkModule + "/trace"},
+		sdkModule + "/batch":            {sdkModule + "/eval", sdkModule + "/trace"},
 		sdkModule + "/providers/openai": {sdkModule + "/model"},
 	}
 }

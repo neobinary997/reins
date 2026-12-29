@@ -18,6 +18,9 @@ func TestEvidenceScope(t *testing.T) {
 	for _, id := range []string{"", "step", "model", "attempt", "tool"} {
 		in.Evidence = append(in.Evidence, eval.Evidence{RunID: in.Trace.ID, RecordID: id, Name: "report", Content: trace.Content{State: trace.Complete, Text: id}})
 	}
+	if err := in.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	read := func(_ context.Context, snapshot eval.Input) (eval.Verdict, error) {
 		for _, id := range []string{"", "step", "model", "attempt", "tool"} {
 			if value, ok := snapshot.EvidenceText("report", id); !ok || value != id {
@@ -43,6 +46,9 @@ func TestInvalidEvidence(t *testing.T) {
 	} {
 		in := savedInput()
 		in.Evidence = []eval.Evidence{valid, invalid}
+		if err := in.Validate(); !errors.Is(err, eval.ErrInvalidInput) {
+			t.Fatalf("Validate accepted %+v: %v", invalid, err)
+		}
 		_, err := eval.Evaluate(context.Background(), in, eval.Check{Name: "test", Evaluate: func(context.Context, eval.Input) (eval.Verdict, error) {
 			t.Fatal("used ambiguous evidence")
 			return eval.Verdict{}, nil

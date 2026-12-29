@@ -25,6 +25,7 @@
 | `model` | 模型请求、回复、消息、工具调用与请求尝试 | `trace` |
 | `trace` | 执行记录、事件与采集类型、快照和用量汇总 | 无 |
 | `eval` | 离线检查、外部证据和[实验比较](experiments.md) | `trace` |
+| `batch` | [单轮批量执行](batch.md)、环境生命周期和实验生成 | `eval`、`trace` |
 | `providers/openai` | [OpenAI Chat Completions 适配器](execution.md#openai-适配器) | `model` |
 
 [`Agent`](../agent.go) 持有可复用的模型和工具定义。每次运行由它创建独立的 [`loop.Execution`](../internal/loop/run.go)，后者负责推进步骤、配对工具结果和记录停止原因。[`Session`](../session.go) 在执行循环之外串行接收请求、保存已提交的历史。业务代码只需使用根包的 `New`、`Run` 和 `NewSession`。
@@ -137,4 +138,4 @@ Trace 默认只记录上述执行事实。任务输入与最终输出、[模型�
 | 会话续接 | 同一会话并发提交两次请求，第二次读取第一次追加后的历史。中断后每个已接收的工具请求均有对应结果，用户输入不重复 |
 | 数据边界 | 默认 Trace 不包含消息、参数和工具结果正文。缺少模型输入时，依赖该输入的检查返回证据不足，其他检查仍可执行 |
 
-应用可以读取 `trace.Step` 记录，步骤推进由 Loop 控制。第一阶段暂缓提供逐步推进 Run 的 API、工具并行调度、逐 Token 流式输出、跨进程恢复运行和长时间人工审批。可替换的上下文策略、批量评测与版本比较按 [Roadmap](../README.md#roadmap) 进入下一阶段。
+应用可以读取 `trace.Step` 记录，步骤推进由 Loop 控制。第一阶段暂缓提供逐步推进 Run 的 API、工具并行调度、逐 Token 流式输出、跨进程恢复运行和长时间人工审批。第二阶段的[批量评测](batch.md)和[版本比较](experiments.md)独立于 Loop，进展见 [Roadmap](../README.md#roadmap)。

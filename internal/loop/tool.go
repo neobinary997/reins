@@ -13,7 +13,6 @@ import (
 
 // Keep every accepted request paired, including the tail of an interrupted batch.
 func (x *Execution) executeBatch(ctx context.Context, calls []model.ToolCall, step *trace.Step) (trace.StopReason, error) {
-	var failure error
 	step.ToolCalls = make([]trace.ToolCall, len(calls))
 	for i, call := range calls {
 		step.ToolCalls[i] = trace.ToolCall{
@@ -25,21 +24,31 @@ func (x *Execution) executeBatch(ctx context.Context, calls []model.ToolCall, st
 		record.Arguments = x.capture(ctx, record.ID, trace.ToolArguments, []byte(call.Arguments))
 		x.emit(ctx, trace.ToolRequested, step.ID, step.ToolCalls[i].Record, call.Name, call.ID)
 	}
+	// Once dispatch stops, callbacks cannot change why the remaining calls
+	// were skipped. Late cancellation is still visible in the returned error.
+	reason := trace.Completed
+	var failure error
 	for i, call := range calls {
 		record := &step.ToolCalls[i]
 		value := model.ToolResult{CallID: call.ID}
-		if failure != nil || ctx.Err() != nil {
+		if reason == trace.Completed && ctx.Err() != nil {
+			reason = trace.ContextCanceled
+		}
+		if reason != trace.Completed {
 			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
 		} else {
 			value.Content, failure = x.execute(ctx, call, record)
+			switch {
+			case record.Status == trace.Canceled:
+				reason = trace.ContextCanceled
+			case failure != nil:
+				reason = trace.CheckError
+			}
 		}
 		value.ErrorKind = record.ErrorKind
 		value.Source = record.ResultSource
 		if record.Status == trace.Canceled {
-			value.InterruptedBy = trace.ContextCanceled
-			if failure != nil && ctx.Err() == nil {
-				value.InterruptedBy = trace.CheckError
-			}
+			value.InterruptedBy = reason
 		}
 		if record.EndedAt.IsZero() {
 			record.EndedAt = time.Now()
@@ -52,12 +61,12 @@ func (x *Execution) executeBatch(ctx context.Context, calls []model.ToolCall, st
 		x.emit(ctx, trace.ToolFinished, step.ID, record.Record, call.Name, call.ID)
 	}
 	if ctx.Err() != nil {
-		return trace.ContextCanceled, cancellationError(ctx, failure)
+		if reason == trace.Completed {
+			reason = trace.ContextCanceled
+		}
+		failure = cancellationError(ctx, failure)
 	}
-	if failure != nil {
-		return trace.CheckError, failure
-	}
-	return trace.Completed, nil
+	return reason, failure
 }
 
 func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *trace.ToolCall) (string, error) {
@@ -74,17 +83,17 @@ func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *tr
 		snapshot := call
 		snapshot.Arguments = slices.Clone(call.Arguments)
 		allowed, err := x.CheckTool(ctx, snapshot)
-		record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, err)
 		switch {
 		case ctx.Err() != nil:
 			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
-			return "", err
 		case err != nil:
 			record.Status, record.ErrorKind = trace.Failed, "check_error"
-			return "", err
 		case !allowed:
 			record.Status, record.ErrorKind = trace.Rejected, "rejected"
-			return "", nil
+		}
+		if record.Status != trace.Pending {
+			record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, err)
+			return "", err
 		}
 	}
 	if ctx.Err() == nil {

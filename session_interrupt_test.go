@@ -101,6 +101,69 @@ func TestSessionInterruptedBatch(t *testing.T) {
 	}
 }
 
+func TestCheckFailureBeforeCancellation(t *testing.T) {
+	for _, when := range []string{"capture", "first", "second", "third"} {
+		t.Run(when, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			policyErr := errors.New("policy unavailable")
+			checks := 0
+			model := reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+				if len(req.Messages) == 1 {
+					reply := reins.Reply{FinishReason: reins.FinishToolCalls}
+					for _, id := range []string{"first", "second", "third"} {
+						reply.Calls = append(reply.Calls, reins.ToolCall{ID: id, Name: "write", Arguments: json.RawMessage("{}")})
+					}
+					return reply, nil
+				}
+				m := req.Messages
+				if len(m) != 6 || m[2].Result.ErrorKind != "check_error" ||
+					m[3].Result.InterruptedBy != trace.CheckError || m[4].Result.InterruptedBy != trace.CheckError {
+					t.Fatalf("lost interruption in follow-up: %+v", m)
+				}
+				return reins.Reply{FinishReason: reins.FinishStop, Text: "not written"}, nil
+			}}
+			agent, err := reins.New(model, reins.Tool{Definition: reins.ToolDefinition{Name: "write"}, Execute: func(context.Context, json.RawMessage) (string, error) {
+				t.Fatal("write after check failure")
+				return "", nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session := agent.NewSession()
+			result, err := session.RunWith(ctx, "write", reins.RunOptions{
+				CheckTool: func(context.Context, reins.ToolCall) (bool, error) {
+					checks++
+					return false, policyErr
+				},
+				Capture: func(_ context.Context, item reins.CaptureItem) trace.Content {
+					if when == "capture" && item.Kind == reins.ErrorText {
+						cancel()
+					}
+					return trace.Content{}
+				},
+				Observe: func(_ context.Context, e reins.Event) {
+					if e.Kind == reins.ToolFinished && e.CallID == when {
+						cancel()
+					}
+				},
+			})
+			if !errors.Is(err, policyErr) || !errors.Is(err, context.Canceled) || checks != 1 || result.Trace.Summary().ToolsStarted != 0 {
+				t.Fatalf("checks=%d, error=%v", checks, err)
+			}
+			tools := result.Trace.Steps[0].ToolCalls
+			if result.Trace.StopReason != trace.CheckError || tools[0].ErrorKind != "check_error" ||
+				tools[1].ErrorKind != "not_executed" || tools[2].ErrorKind != "not_executed" {
+				t.Fatalf("stop=%s, tools=%+v", result.Trace.StopReason, tools)
+			}
+			next, err := session.Run(context.Background(), "status")
+			if err != nil || next.Output != "not written" {
+				t.Fatalf("follow-up: %+v, %v", next, err)
+			}
+		})
+	}
+}
+
 func TestSessionDiscardsInvalidReply(t *testing.T) {
 	agent, err := reins.New(reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
 		if len(req.Messages) == 1 {

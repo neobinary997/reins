@@ -36,6 +36,8 @@
 
 通过 `context.Context` 取消运行或设置截止时间。已启动的操作需要协作退出。取消或不可恢复的错误会同时返回已有结果、Trace 和 Go 错误，可用 `errors.Is` 检查原因。根据[中断规则](design.md#历史追加与中断)核对已发生的写入，结果未知时不要自动重放。
 
+若 `CheckTool` 返回时上下文已取消，按取消停止。否则，检查错误一经确认，本次 Run 的停止原因和同批后续未执行请求的 `InterruptedBy` 均为 `trace.CheckError`。在采集检查错误或交付该批工具结束事件时发生的取消不会改变这一归因，返回的 Go 错误同时保留检查错误和上下文错误。已有 Trace 仍按原记录读取。
+
 ## 会话与历史快照
 
 用 `agent.NewSession()` 为每段独立对话创建一个 Session，调用 `session.Run` 或 `session.RunWith` 时只传新输入。每次 Run 都从第 1 步开始，预算、用量、系统指令和回调仅对本次运行有效。参见[可运行示例](../session_example_test.go)。

@@ -99,6 +99,10 @@ type RunOptions struct {
 	CheckTool func(context.Context, ToolCall) (bool, error)
 	// Observe receives events synchronously in run order, even during shutdown.
 	Observe func(context.Context, Event)
+	// OnTextDelta receives raw text synchronously, including text before tool
+	// calls. If the adapter emits nothing, a successful step delivers its text
+	// once. Only Result.Messages and Result.Output contain accepted replies.
+	OnTextDelta func(context.Context, TextDelta)
 	// Capture is trusted with raw content. Return a zero Content to omit an
 	// item. By default no raw content is collected.
 	Capture func(context.Context, CaptureItem) trace.Content
@@ -146,6 +150,11 @@ func (a *Agent) run(ctx context.Context, input string, opts RunOptions) (Result,
 			Record:  trace.Record{ID: id, StartedAt: time.Now(), Status: trace.Running},
 			Version: 1, AgentID: a.id, Metadata: maps.Clone(opts.Metadata),
 		},
+	}
+	if onText := opts.OnTextDelta; onText != nil {
+		x.OnTextDelta = func(stepID, text string) {
+			onText(ctx, TextDelta{RunID: id, StepID: stepID, Text: text})
+		}
 	}
 	err = x.Run(ctx, input)
 	return Result{Output: x.Output, Messages: x.Messages, Trace: x.Trace, Usage: x.Trace.Summary().Usage}, err

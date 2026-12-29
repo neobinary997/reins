@@ -18,7 +18,7 @@
 
 ## OpenAI 适配器
 
-将 [`openai.New`](../providers/openai/openai.go) 返回的 `reins.Model` 传给 `reins.New(model, tools...)`。适配器使用标准库，支持 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 的非流式文本和函数工具调用。应用显式传入配置，适配器不会自行读取环境变量。
+将 [`openai.New`](../providers/openai/openai.go) 返回的 `reins.Model` 传给 `reins.New(model, tools...)`。适配器使用标准库，支持 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 的文本和函数工具调用，默认一次返回，可按次开启[流式输出](#流式输出)。应用显式传入配置，适配器不会自行读取环境变量。
 
 | `openai.Config` 字段 | 用法 |
 | --- | --- |
@@ -32,7 +32,7 @@
 
 即使重定向的 Location 损坏，适配器也只返回 HTTP 状态错误，不在错误中回显该头值。唯一答复中的工具批次损坏时，Trace 仍保留可识别的 `length` 或 `tool_calls`，整批不进入执行和历史。
 
-[离线示例](../providers/openai/example_test.go)和[多轮工具测试](../providers/openai/integration_test.go)使用本地 HTTP 服务。当前范围不含 Responses API、流式输出和厂商特有的推理字段回传。第三方端点需要单独验证兼容性。
+[离线示例](../providers/openai/example_test.go)和[多轮工具测试](../providers/openai/integration_test.go)使用本地 HTTP 服务。当前范围不含 Responses API 和厂商特有的推理字段回传。第三方端点需要单独验证兼容性。
 
 ## 配置一次运行
 
@@ -45,8 +45,21 @@
 | `History` | 直接调用 `agent.RunWith` 时传入以往的消息。使用 Session 时留空 |
 | `CheckTool` | 对已注册且参数为合法 JSON 的请求，按顺序传入独立副本。缺省放行。`false, nil` 拒绝该调用，模型可继续处理。`error` 非空时以 `trace.CheckError` 停止，未启动的后续请求补记未执行。工具负责校验参数语义 |
 | `Observe` | 同步接收只含执行事实的事件。回调会阻塞执行，应尽快返回 |
+| `OnTextDelta` | 同步接收每步的原始文本片段，默认关闭。仅供预览，可能包含敏感内容 |
 | `Capture` | 受信任的正文采集函数，默认关闭 |
 | `Metadata` | 启动时复制的字符串标签，例如用例 ID 和策略版本。原样写入，不经过正文脱敏 |
+
+## 流式输出
+
+在 `agent.RunWith` 或 `session.RunWith` 上设置 [`RunOptions.OnTextDelta`](../README.md#流式输出)。回调收到本次运行的上下文和 `reins.TextDelta{RunID, StepID, Text}`。它在 `ModelStarting` 之后、`AttemptReported` 和 `ModelFinished` 之前按顺序同步执行。慢回调会延迟读取后续数据，取消运行时也需要回调配合返回。
+
+- **界面展示**　按 `RunID` 和 `StepID` 追加非空文本。每步可能先有正文，再请求工具。片段边界由模型提供，不保证与 Token 一一对应。回调不包含工具参数或推理字段，正文不写入 `Observe` 或默认 Trace。
+- **确认与中断**　以 `Result.Messages` 中的完整回复为准，最终答复见 `Result.Output`。断流、取消或校验失败时，界面应清掉或标明未确认的预览，不能将它追加到历史。若取消与完整回复同时到达，沿用[中断规则](design.md#历史追加与中断)。
+- **自定义适配器**　`Generate` 可在 `req.OnTextDelta != nil` 时，同步、顺序调用 `req.OnTextDelta(text)`，成功后仍返回完整 `Reply`。发送片段后不要重试，不要在返回后调用。若一步没有发送任何非空片段，Loop 在收到通过校验的非空正文后交付一次，取消后跳过。参考[可运行示例](../run_example_test.go)。新字段不参与请求 JSON 编码。按位置构造 `Request` 或 `RunOptions` 的调用方需改用具名字段。
+
+内置 OpenAI 适配器发送 `stream: true` 和 [`stream_options.include_usage`](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)，逐个读取 SSE 事件。它按[工具索引](https://developers.openai.com/api/docs/guides/function-calling#streaming)拼接参数，收到 `[DONE]` 后才将回复交给 Loop 校验。累计读取上限为 16 MiB，包含事件格式开销。一次 HTTP 请求只记一次 Attempt，保留已收到的用量，缺失时标为未知。
+
+连接提前关闭、事件解码失败或分片冲突时以 `trace.ModelError` 停止。流正常结束但回复缺少结束原因、被截断或未通过整批校验时以 `trace.InvalidResponse` 停止。两种情况都不会执行本步工具，也不会自动改用非流式请求。参见[本地流式工具与中断测试](../providers/openai/stream_integration_test.go)。
 
 ## 读取运行结果
 

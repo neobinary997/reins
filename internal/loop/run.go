@@ -25,12 +25,13 @@ type Execution struct {
 	Definitions []model.ToolDefinition
 	Tools       map[string]Execute
 
-	MaxSteps  int
-	History   []model.Message
-	System    string
-	CheckTool func(context.Context, model.ToolCall) (bool, error)
-	Observe   func(context.Context, trace.Event)
-	Capture   func(context.Context, trace.CaptureItem) trace.Content
+	MaxSteps    int
+	History     []model.Message
+	System      string
+	CheckTool   func(context.Context, model.ToolCall) (bool, error)
+	Observe     func(context.Context, trace.Event)
+	OnTextDelta func(stepID, text string)
+	Capture     func(context.Context, trace.CaptureItem) trace.Content
 
 	Trace    trace.Run
 	Messages []model.Message

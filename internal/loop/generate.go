@@ -25,8 +25,20 @@ func (x *Execution) generate(ctx context.Context, req model.Request, step *trace
 		x.emit(ctx, trace.ModelFinished, step.ID, call.Record, call.Model, "")
 		return model.Reply{}, trace.ContextCanceled, err
 	}
+	emit := x.OnTextDelta
+	sent := false
+	if emit != nil {
+		stepID := step.ID
+		snapshot.OnTextDelta = func(text string) {
+			if emit != nil && text != "" && ctx.Err() == nil {
+				sent = true
+				emit(stepID, text)
+			}
+		}
+	}
 	call.StartedAt = time.Now()
 	reply, err := x.Model.Generate(ctx, snapshot)
+	emit = nil // A retained request must not publish into a later step.
 	// Take ownership before capture or event callbacks can reuse adapter buffers.
 	reply.Calls = cloneCalls(reply.Calls)
 	var failures []error
@@ -61,6 +73,9 @@ func (x *Execution) generate(ctx context.Context, req model.Request, step *trace
 		reason, err = trace.InvalidResponse, ErrInvalidResponse
 	}
 	finishRecord(&call.Record, reason)
+	if accepted && !sent && x.OnTextDelta != nil && reply.Text != "" && ctx.Err() == nil {
+		x.OnTextDelta(step.ID, reply.Text)
+	}
 	call.Input = x.capture(ctx, call.ID, trace.ModelInput, req)
 	if modelErr == nil || reply.FinishReason != "" || reply.Text != "" || len(reply.Calls) > 0 {
 		call.Reply = x.capture(ctx, call.ID, trace.ModelReply, reply)

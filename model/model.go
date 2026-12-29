@@ -29,6 +29,10 @@ type Request struct {
 	Tools    []ToolDefinition
 	// System accompanies each decision without becoming a history entry.
 	System string
+	// OnTextDelta requests incremental assistant text when non-nil. Call it
+	// synchronously, in order, only during Generate. Always return the full
+	// reply on success. Do not stream tool arguments or retry after emitting.
+	OnTextDelta func(string) `json:"-"`
 }
 
 // Model adapters normalize provider finish reasons to these values.

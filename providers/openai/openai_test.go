@@ -60,8 +60,9 @@ func TestDefaultEndpoint(t *testing.T) {
 			t.Fatalf("wrong endpoint: %s", req.URL)
 		}
 		var input map[string]json.RawMessage
-		if err := json.NewDecoder(req.Body).Decode(&input); err != nil || input["tools"] != nil {
-			t.Fatalf("expected no tools: %s, %v", input, err)
+		if err := json.NewDecoder(req.Body).Decode(&input); err != nil || input["tools"] != nil ||
+			input["stream"] != nil || input["stream_options"] != nil || req.Header.Get("Accept") == "text/event-stream" {
+			t.Fatalf("expected default non-streaming request without tools: %s, %v", input, err)
 		}
 		return response(200, `{"choices":[{"message":{"role":"assistant","content":null,"refusal":"declined"},"finish_reason":"stop"}],"usage":{"prompt_tokens":0}}`), nil
 	})

@@ -2,6 +2,14 @@ package reins
 
 import "github.com/neobinary997/reins/trace"
 
+// TextDelta is a provisional fragment of assistant text from one model step.
+// It can contain sensitive data and is never recorded as a trace event.
+type TextDelta struct {
+	RunID  string
+	StepID string
+	Text   string
+}
+
 // Event callbacks use the lifecycle types from package trace.
 type (
 	EventKind = trace.EventKind

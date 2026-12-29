@@ -119,7 +119,26 @@ if err != nil {
 }
 ```
 
-内置适配器支持非流式 Chat Completions 文本和函数工具调用。兼容端点可设置 `Config.BaseURL`。适配器不自动重试，建议通过 `context.WithTimeout` 限制整次运行。详见[配置与支持范围](docs/execution.md#openai-适配器)和[自定义模型与工具](docs/execution.md#接入自定义模型和工具)。
+内置适配器支持 Chat Completions 文本和函数工具调用。兼容端点可设置 `Config.BaseURL`。适配器不自动重试，建议通过 `context.WithTimeout` 限制整次运行。详见[配置与支持范围](docs/execution.md#openai-适配器)和[自定义模型与工具](docs/execution.md#接入自定义模型和工具)。
+
+### 流式输出
+
+将上面程序中从 `agent.Run` 到打印结果的几行换成下面的代码。设置 `OnTextDelta` 后，OpenAI 适配器会边接收边交付文本。普通 `Run` 仍一次返回完整结果。
+
+```go
+result, err := agent.RunWith(context.Background(), "怎么运行测试？", reins.RunOptions{
+	OnTextDelta: func(_ context.Context, d reins.TextDelta) {
+		fmt.Print(d.Text)
+	},
+})
+fmt.Println()
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
+```
+
+工具调用前的说明也会显示。界面可按 `d.StepID` 分开显示各步预览，运行结束后以 `result.Output` 为准。每个片段可能包含多个 Token。参见[流式输出与中断处理](docs/execution.md#流式输出)和[离线示例](run_example_test.go)。
 
 ## 从一次运行到一次评测
 
@@ -227,7 +246,8 @@ bash scripts/check-offline.sh
 
 ### 03 · 接入真实应用与持续集成
 
-- [ ] 支持逐 Token 流式输出、长时间人工审批和跨进程恢复运行。
+- [x] 支持[文本流式输出](#流式输出)，可按步骤显示模型回复并随时取消运行。
+- [ ] 支持长时间人工审批和跨进程恢复运行。
 - [x] 提供[离线 CI 回归检查](.github/workflows/offline.yml)，按应用指定的[必选检查](examples/coding/README.md#用退出码拦截回归)拦截回归和无法判定的结果。
 - [ ] 用一个非编程场景验证通用性，确保更换领域时无需修改内核。
 

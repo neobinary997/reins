@@ -37,12 +37,22 @@ type definition struct {
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
 func encodeRequest(name string, input model.Request) ([]byte, error) {
 	req := struct {
-		Model    string    `json:"model"`
-		Messages []message `json:"messages"`
-		Tools    []tool    `json:"tools,omitempty"`
+		Model         string         `json:"model"`
+		Messages      []message      `json:"messages"`
+		Tools         []tool         `json:"tools,omitempty"`
+		Stream        bool           `json:"stream,omitempty"`
+		StreamOptions *streamOptions `json:"stream_options,omitempty"`
 	}{Model: name}
+	if input.OnTextDelta != nil {
+		req.Stream = true
+		req.StreamOptions = &streamOptions{IncludeUsage: true}
+	}
 	if input.System != "" {
 		req.Messages = append(req.Messages, message{Role: "system", Content: input.System})
 	}
@@ -79,20 +89,24 @@ func encodeRequest(name string, input model.Request) ([]byte, error) {
 }
 
 type completion struct {
-	Model   string `json:"model"`
-	Choices []struct {
-		FinishReason string `json:"finish_reason"`
-		Message      struct {
-			Role      string     `json:"role"`
-			Content   *string    `json:"content"`
-			Refusal   string     `json:"refusal"`
-			ToolCalls []toolCall `json:"tool_calls"`
-		} `json:"message"`
-	} `json:"choices"`
-	Usage struct {
-		Prompt     *int64 `json:"prompt_tokens"`
-		Completion *int64 `json:"completion_tokens"`
-	} `json:"usage"`
+	Model   string   `json:"model"`
+	Choices []choice `json:"choices"`
+	Usage   usage    `json:"usage"`
+}
+
+type choice struct {
+	FinishReason string `json:"finish_reason"`
+	Message      struct {
+		Role      string     `json:"role"`
+		Content   *string    `json:"content"`
+		Refusal   string     `json:"refusal"`
+		ToolCalls []toolCall `json:"tool_calls"`
+	} `json:"message"`
+}
+
+type usage struct {
+	Prompt     *int64 `json:"prompt_tokens"`
+	Completion *int64 `json:"completion_tokens"`
 }
 
 // Keep diagnostic reasons that cannot turn a malformed reply into a final answer.

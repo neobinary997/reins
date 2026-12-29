@@ -10,6 +10,33 @@ import (
 	"github.com/neobinary997/reins/trace"
 )
 
+func ExampleAgent_RunWith_streaming() {
+	model := reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+		if req.OnTextDelta != nil {
+			req.OnTextDelta("Hello")
+			req.OnTextDelta("!")
+		}
+		return reins.Reply{Text: "Hello!", FinishReason: reins.FinishStop}, nil
+	}}
+	agent, err := reins.New(model)
+	if err != nil {
+		panic(err)
+	}
+	result, err := agent.RunWith(context.Background(), "Hello", reins.RunOptions{
+		OnTextDelta: func(_ context.Context, d reins.TextDelta) {
+			fmt.Println("preview", d.Text)
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("final", result.Output)
+	// Output:
+	// preview Hello
+	// preview !
+	// final Hello!
+}
+
 func ExampleAgent_RunWith() {
 	model := reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
 		start := time.Now()

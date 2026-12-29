@@ -1,4 +1,4 @@
-// Package openai adapts non-streaming OpenAI Chat Completions to model.Model.
+// Package openai adapts OpenAI Chat Completions to model.Model.
 package openai
 
 import (
@@ -120,12 +120,15 @@ func (a adapter) generate(ctx context.Context, input model.Request) (model.Reply
 	}
 	req.Header.Set("Authorization", "Bearer "+a.key)
 	req.Header.Set("Content-Type", "application/json")
+	if input.OnTextDelta != nil {
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	if err := ctx.Err(); err != nil {
 		return model.Reply{}, err
 	}
 
 	attempt := model.Attempt{Provider: a.provider, Model: a.model, StartedAt: time.Now()}
-	result, err := a.complete(req)
+	result, err := a.complete(req, input.OnTextDelta)
 	attempt.EndedAt, attempt.Err = time.Now(), err
 	if result.Model != "" {
 		attempt.Model = result.Model
@@ -136,7 +139,11 @@ func (a adapter) generate(ctx context.Context, input model.Request) (model.Reply
 	return reply, err
 }
 
-func (a adapter) complete(req *http.Request) (completion, error) {
+const responseLimit = 16 << 20
+
+var errResponseTooLarge = errors.New("openai: response exceeds 16 MiB")
+
+func (a adapter) complete(req *http.Request, onText func(string)) (completion, error) {
 	resp, err := a.client.Do(req)
 	if err != nil {
 		return completion{}, err
@@ -145,14 +152,16 @@ func (a adapter) complete(req *http.Request) (completion, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return completion{}, &HTTPError{StatusCode: resp.StatusCode}
 	}
+	if onText != nil {
+		return readStream(req.Context(), resp.Body, onText)
+	}
 	// Read a bounded, single JSON document before accepting any tool calls.
-	const limit = 16 << 20
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 	if err != nil {
 		return completion{}, err
 	}
-	if len(data) > limit {
-		return completion{}, errors.New("openai: response exceeds 16 MiB")
+	if len(data) > responseLimit {
+		return completion{}, errResponseTooLarge
 	}
 	var result completion
 	if err := json.Unmarshal(data, &result); err != nil {

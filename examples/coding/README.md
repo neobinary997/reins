@@ -39,12 +39,12 @@ go test -count=1 -run '^TestBatch(CodingAgent|SharedProjectDetectsResidue)$' -v 
 
 ### 上下文压缩对比
 
-[上下文实验](../../docs/context-compression.md)比较完整保留、按批次裁剪、改写后裁剪和两种可恢复裁剪提示。后两组都在成功改写且新版全文仍可见时将旧正文换成引用，模型可用 [`read_snapshot`](recovery_test.go) 取回本次运行的旧版。`conditional` 在 `recoverable` 的提示中加了一项条件，只有任务需要旧版信息时才取回。模型自行决定是否调用工具。
+[上下文实验](../../docs/context-compression.md)比较完整保留、按批次裁剪、改写后裁剪、两种全文恢复提示和局部恢复。后三组在成功改写且新版全文仍可见时将旧正文换成引用。模型可用 [`read_snapshot`](recovery_test.go) 取回本次运行的旧版。
 
-离线测试覆盖 CSV 修复、只读追问和改写前后对照，最后一项预期完整保留和两种可恢复裁剪都能还原两条记录。[提示对照测试](snapshot_test.go)逐字检查两种提示，并验证工具定义、快照引用和取回正文一致。
+`recoverable` 和 `conditional` 都返回全文，后者提示仅在任务需要旧版信息时取回。`partial` 沿用这个条件，要求模型指定关键词或行号范围。离线对照覆盖 CSV 修复、只读追问和改写前后对照，配套测试验证[两种全文提示](snapshot_test.go)和[局部恢复的选择范围](partial_test.go)。
 
 ```sh
-go test -count=1 -v -run '^Test(OmitOldReads|OmitReplacedReads|ReadSnapshots.*|ContextCompression)$' ./examples/coding
+go test -count=1 -v -run '^Test(OmitOldReads|OmitReplacedReads|ReadSnapshots.*|PartialSnapshot.*|ContextCompression)$' ./examples/coding
 ```
 
 使用百炼的步骤和请求上限见[复测方法](../../docs/context-compression.md#复测方法)。

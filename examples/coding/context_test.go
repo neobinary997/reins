@@ -227,11 +227,16 @@ func scriptedRevision(_ context.Context, req reins.Request) (reins.Reply, error)
 		return reins.Reply{}, err
 	}
 	original := req.Messages[2].Result.Content
-	if _, ref, ok := strings.Cut(original, "read_snapshot("); ok {
+	if _, hint, ok := strings.Cut(original, "read_snapshot"); ok {
 		last := req.Messages[len(req.Messages)-1].Result
 		if last == nil {
+			arguments := json.RawMessage(strings.Trim(hint, "()"))
+			if text, partial := strings.CutPrefix(hint, " using ref "); partial {
+				ref, _, _ := strings.Cut(text, " ")
+				arguments, _ = json.Marshal(map[string]string{"ref": ref, "keyword": "// Example:"})
+			}
 			return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{{
-				ID: "restore", Name: "read_snapshot", Arguments: json.RawMessage(strings.TrimSuffix(ref, ")")),
+				ID: "restore", Name: "read_snapshot", Arguments: arguments,
 			}}}, nil
 		}
 		original = last.Content
@@ -241,13 +246,13 @@ func scriptedRevision(_ context.Context, req reins.Request) (reins.Reply, error)
 	return reins.Reply{FinishReason: reins.FinishStop, Text: before + "\n" + after}, nil
 }
 
-var contextVariants = []string{"full", "compact", "replaced", "recoverable", "conditional"}
+var contextVariants = []string{"full", "compact", "replaced", "recoverable", "conditional", "partial"}
 
 func TestContextCompression(t *testing.T) {
 	compareContext(t, nil, 0)
 }
 
-// Each order runs fifteen fresh samples with at most 5*(8+3+3) requests.
+// Each order runs eighteen fresh samples with at most 6*(8+3+3) requests.
 func TestLiveContextCompression(t *testing.T) {
 	if os.Getenv("REINS_TEST_CONTEXT_LIVE") != "1" {
 		t.Skip("requires explicit opt-in, Docker and model credentials")
@@ -280,13 +285,13 @@ func contextSuite(live *reins.Model) batch.Suite {
 		}
 		return eval.Verdict{Status: status, Reason: "stop reason: " + string(in.Trace.StopReason)}, nil
 	}}
-	suite := batch.Suite{Revision: "context-v4-scripted", Cases: []batch.Case{
+	suite := batch.Suite{Revision: "context-v5-scripted", Cases: []batch.Case{
 		{Task: eval.Case{ID: "csv", Input: task}, Checks: append(csvChecks(), completed), Required: []string{"completed", "TestCSV", "TestCompatibility"}},
 		{Task: eval.Case{ID: "lookup", Input: lookupTask}, Checks: []eval.Check{eval.OutputEquals(lookupAnswer), completed}, Required: []string{"completed", "output_equals"}},
 		{Task: eval.Case{ID: "revision", Input: revisionTask}, Checks: []eval.Check{eval.OutputEquals(revisionAnswer), completed}, Required: []string{"completed", "output_equals"}},
 	}}
 	if live != nil {
-		suite.Revision = "context-v4-docker-" + live.Name
+		suite.Revision = "context-v5-docker-" + live.Name
 	}
 	return suite
 }
@@ -306,8 +311,9 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 		if err != nil {
 			return env, err
 		}
+		const oldExample = `// Example: client-731,"Lan, Jun"` + "\n"
 		if s.Task.ID == "revision" {
-			src = append(src, `// Example: client-731,"Lan, Jun"`+"\n"...)
+			src = append(src, oldExample...)
 		}
 		padding := "//" + strings.Repeat("x", 8189) + "\n"
 		if err := os.WriteFile(filepath.Join(p.dir, "parser.go"), append(src, padding...), 0644); err != nil {
@@ -330,8 +336,8 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 		if live != nil {
 			m = *live
 		}
-		snapshots := readSnapshots{conditional: s.Variant == "conditional"}
-		withSnapshots := s.Variant == "recoverable" || s.Variant == "conditional"
+		snapshots := readSnapshots{conditional: s.Variant == "conditional", partial: s.Variant == "partial"}
+		withSnapshots := s.Variant == "recoverable" || snapshots.conditional || snapshots.partial
 		var extra []reins.Tool
 		if withSnapshots {
 			extra = []reins.Tool{snapshots.tool()}
@@ -345,7 +351,7 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 				n = omitOldReads(req.Messages)
 			case "replaced":
 				n = omitReplacedReads(req.Messages)
-			case "recoverable", "conditional":
+			case "recoverable", "conditional", "partial":
 				n = snapshots.compress(req.Messages)
 				// Keep requests identical to full until a snapshot exists.
 				isSnapshot := func(tool reins.ToolDefinition) bool { return tool.Name == "read_snapshot" }
@@ -371,8 +377,9 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 			} else {
 				r, err = runCSV(ctx, p, m, s.Task.Input, extra...)
 			}
-			t.Logf("%s %s run=%s bytes=%v omitted=%v snapshots=%d restored=%d restored_bytes=%d",
-				s.Variant, s.Task.ID, r.ID, sizes, edits, len(snapshots.byRef), snapshots.restored, snapshots.bytes)
+			t.Logf("%s %s run=%s bytes=%v omitted=%v snapshots=%d restored=%d restored_bytes=%d keyword_hits=%d range_hits=%d keyword_misses=%d",
+				s.Variant, s.Task.ID, r.ID, sizes, edits, len(snapshots.byRef), snapshots.restored, snapshots.bytes,
+				snapshots.keywords, snapshots.ranges, snapshots.misses)
 			// A failed preflight or model request must not start a paid follow-up.
 			if err != nil && live != nil {
 				stop(err)
@@ -391,8 +398,12 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 					want = []int{1}
 					if withSnapshots {
 						want = []int{1, 1}
-						if snapshots.restored != 1 || snapshots.bytes != len(src)+len(padding) {
-							t.Error("expected the exact original file to be retrieved once")
+						wantBytes := len(src) + len(padding)
+						if snapshots.partial {
+							wantBytes = len(oldExample)
+						}
+						if snapshots.restored != 1 || snapshots.bytes != wantBytes {
+							t.Errorf("%s: expected one retrieval of %d bytes, got %d for %d bytes", s.Variant, wantBytes, snapshots.restored, snapshots.bytes)
 						}
 					}
 				}

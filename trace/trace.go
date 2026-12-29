@@ -7,6 +7,9 @@ import "time"
 type Status string
 
 const (
+	Pending   Status = "pending"
+	Running   Status = "running"
+	Rejected  Status = "rejected"
 	Succeeded Status = "succeeded"
 	Failed    Status = "failed"
 	Canceled  Status = "canceled"
@@ -22,6 +25,7 @@ const (
 	InvalidResponse StopReason = "invalid_response"
 	ContextCanceled StopReason = "context_canceled"
 	StepLimit       StopReason = "step_limit"
+	CheckError      StopReason = "check_error"
 )
 
 // Record contains the common facts of an operation. ErrorKind never contains raw error text.

@@ -15,6 +15,9 @@ const defaultMaxSteps = 20
 type RunOptions struct {
 	// MaxSteps limits model decisions. Zero selects the default of 20.
 	MaxSteps int
+	// CheckTool receives an isolated request before execution. False denies
+	// the call. A non-nil error stops the run without executing the call.
+	CheckTool func(context.Context, ToolCall) (bool, error)
 }
 
 // Run executes up to 20 model decisions synchronously. Each decision includes all
@@ -60,15 +63,10 @@ func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Res
 		if err == nil {
 			calls := cloneCalls(reply.Calls)
 			result.Messages = append(result.Messages, Message{Role: RoleAssistant, Text: reply.Text, Calls: calls})
-			for i, call := range calls {
-				value, record := a.execute(ctx, call, &step, i)
-				step.ToolCalls = append(step.ToolCalls, record)
-				result.Messages = append(result.Messages, Message{Role: RoleTool, Result: &value})
-			}
 			if len(calls) == 0 {
 				result.Output = reply.Text
-			} else if ctx.Err() != nil {
-				reason, err = trace.ContextCanceled, ctx.Err()
+			} else {
+				reason, err = a.executeBatch(ctx, opts, calls, &step, &result)
 			}
 		}
 		finishRecord(&step.Record, reason)
@@ -94,7 +92,7 @@ func (a *Agent) generate(ctx context.Context, req Request, step *trace.Step) (Re
 	reason := trace.Completed
 	switch {
 	case ctx.Err() != nil:
-		reason, err = trace.ContextCanceled, ctx.Err()
+		reason, err = trace.ContextCanceled, cancellationError(ctx, err)
 	case err != nil:
 		reason = trace.ModelError
 	case !reply.valid():
@@ -103,6 +101,16 @@ func (a *Agent) generate(ctx context.Context, req Request, step *trace.Step) (Re
 	finishRecord(&call.Record, reason)
 	step.ModelCall = call
 	return reply, reason, err
+}
+
+func cancellationError(ctx context.Context, err error) error {
+	if err == nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, ctx.Err()) {
+		return err
+	}
+	return errors.Join(ctx.Err(), err)
 }
 
 // Validate the whole batch before any tool can produce side effects.

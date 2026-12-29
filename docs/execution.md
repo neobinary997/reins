@@ -1,0 +1,44 @@
+# 执行控制与 Trace 接入
+
+[最小示例](../example_test.go)演示默认执行路径。[执行控制示例](../run_example_test.go)演示如何限制步数、拒绝写入、观察事件并只保留最终答复。两者都使用预设模型。
+
+## 配置一次运行
+
+`agent.Run(ctx, input)` 等价于传入零值选项的 `agent.RunWith(ctx, input, reins.RunOptions{})`。选项只影响本次运行。复用同一 Agent 并发运行时，应用负责保证共享的模型、工具和回调自身并发安全。
+
+| RunOptions 字段 | 行为 |
+| --- | --- |
+| `MaxSteps` | 零值使用 20，正整数指定上限，负值在启动前报错。最后一步先完成整批工具。若该步给出最终答复则正常结束，否则以 `trace.StepLimit` 停止且 Go 错误为 nil |
+| `System` | 每轮通过 `Request.System` 传给模型，不追加到历史 |
+| `CheckTool` | 对已注册且参数为合法 JSON 的请求，按顺序传入独立副本。缺省放行。`false, nil` 拒绝该调用，模型可继续处理。`error` 非空时以 `trace.CheckError` 停止，未启动的后续请求补记未执行。工具负责校验参数语义 |
+| `Observe` | 同步接收只含执行事实的事件。回调会阻塞执行，应尽快返回 |
+| `Capture` | 受信任的正文采集函数，默认关闭 |
+| `Metadata` | 启动时复制的字符串标签，例如用例 ID 和策略版本。原样写入，不经过正文脱敏 |
+
+通过 `context.Context` 取消运行或设置截止时间。已启动的操作需要协作退出。取消或不可恢复的错误会同时返回已有结果、Trace 和 Go 错误，可用 `errors.Is` 检查原因。根据[中断规则](design.md#历史追加与中断)核对已发生的写入，结果未知时不要自动重放。
+
+## 对照事件和记录
+
+事件按单次运行内的发生顺序交付，使用 `RunID`、`StepID` 和 `RecordID` 定位记录。模型适配器返回后，Loop 按报告顺序发出 `AttemptReported`，随后发出 `ModelFinished`。事件时间表示交付时刻，提供商请求的时间见 Attempt。
+
+同一回复的所有 `ToolRequested` 先于该批工具执行。`ModelStarting` 和 `ToolStarting` 在最后一次取消检查前发出。观察者此时仍可取消，实际是否启动以记录的 `StartedAt` 为准。被拒绝的请求有 `ToolFinished`，没有 `ToolStarting`。停止原因见 `RunFinished` 和 `result.Trace.StopReason`。
+
+## 统计尝试与用量
+
+模型适配器将实际观察到的请求按时间顺序放入 `Reply.Attempts`，包括失败和重试。即使 `Generate` 返回错误，也应同时返回已有尝试。每次填写实际提供商、模型、起止时间和该次错误。时间未知时保留零值。一次尝试超时可用 `context.DeadlineExceeded` 标识。内核不代为重试，也不为未报告的请求推测次数。
+
+- `result.Trace.Summary()` 直接读取明细。模型重试增加 `Attempts`，不消耗额外 Step。`ToolCalls` 统计请求，`ToolsStarted` 统计实际启动数。运行耗时由起止时间计算。
+- `InputTokens` 和 `OutputTokens` 用指针区分未知与已知的零。汇总包含失败尝试的已知用量。分别检查 `result.Usage.InputComplete` 和 `OutputComplete`。缺失、负数或溢出都会令对应方向不完整，溢出时保留 int64 上限。
+- [重试测试](../attempt_test.go)将 4 步、5 次请求尝试、4 次工具调用的 Trace 写成 JSON 再读回，离线汇总无需调用模型或工具。
+
+## 保存证据
+
+默认不记录正文。设置 `Capture` 后，函数可访问原文，应用按 `CaptureItem.Kind` 选择保留范围。模型输入和回复使用 JSON，可能再次包含工具参数、工具结果和历史消息，应一并考虑脱敏。非法 JSON 参数在模型快照中以 `InvalidArguments` 保存原始字节的 Base64 表示。错误原文在产生它的模型、尝试或工具记录上采集。
+
+- 内容未产生时标为 `trace.NotProduced`。关闭采集或回调返回零值时，已产生的内容标为 `trace.NotCaptured`。
+- 返回 `trace.Content{State: trace.Redacted, Text: filtered}` 保存应用脱敏后的文本。完整保留时使用 `trace.Complete`。填写 `Ref` 后只保存外部引用，SDK 不读取引用。
+- 在返回的 `result.Trace.Artifacts` 中追加 `trace.Artifact` 可关联外部报告。所属 Run 提供运行 ID，可用 `RecordID` 进一步指向某个步骤或调用。标签、标识符和引用中不要放敏感内容。
+
+## 兼容性
+
+沿用 [Trace v1](design.md#trace-v1)。旧记录缺少 `Attempts` 时，可见尝试数为零，有模型调用的用量标为不完整。旧记录缺失的内容状态代表没有证据。原有 `New`、`Run` 和 `Generate` 签名保持不变。扩展了公开结构体，按位置构造的调用方需改用带字段名的字面量。

@@ -1,0 +1,17 @@
+model,order,variant,case,run_id,outcome,steps,attempts,tools_started,input_tokens,output_tokens,run_ms,request_bytes_by_step,omissions_by_step,input_tokens_by_step,output_tokens_by_step,tools_by_step
+deepseek-v4.1-flash-1214,full-first,full,csv,adfd2e7ecdbdb6530f58c193b52e7a29,pass,4,4,4,6401,728,5309.976,1260|10642|11381|11663,0|0|0|0,530|1834|2000|2037,91|412|75|150,read_file read_file|write_file|run_tests|stop
+deepseek-v4.1-flash-1214,full-first,full,lookup,4436d7b1d8dd15ee982c242e6ce6708f,pass,1,1,0,1688,80,703.587,10023,0,1688,80,stop
+deepseek-v4.1-flash-1214,full-first,compact,csv,c3e7c284fa7b6bef525cc195a2d4258f,pass,5,5,6,6092,1557,9851.145,1260|10697|3243|4835|5117,0|0|1|1|1,530|1843|980|1351|1388,79|495|209|208|566,read_file read_file|write_file|search read_file|run_tests|stop
+deepseek-v4.1-flash-1214,full-first,compact,lookup,8e7fd0901260270e5f3b1029de9b8f8e,pass,2,2,1,2338,158,1427.807,1556|10319,1|1,596|1742,70|88,read_file|stop
+deepseek-v4.1-flash-1214,compact-first,compact,csv,d395d89f7de8c785e8cf4e6b54479f1b,pass,5,5,5,6115,1772,10278.954,1260|10642|3999|4287|4891,0|0|1|1|1,530|1834|1176|1213|1362,81|1071|24|140|456,read_file read_file|write_file|run_tests|search|stop
+deepseek-v4.1-flash-1214,compact-first,compact,lookup,9e3146e7c4bbd499fc2cf12089ff0330,pass,2,2,1,2338,192,2000.705,1556|10319,1|1,596|1742,59|133,read_file|stop
+deepseek-v4.1-flash-1214,compact-first,full,csv,76a4d1b224c1991918cd260e44f1cf7c,pass,4,4,4,6401,1315,8116.833,1260|10642|11381|11663,0|0|0|0,530|1834|2000|2037,106|439|135|635,read_file read_file|write_file|run_tests|stop
+deepseek-v4.1-flash-1214,compact-first,full,lookup,2bc2c2a36fe00868de65be65144c95ff,pass,1,1,0,1688,63,737.793,10023,0,1688,63,stop
+qwen4-max,full-first,full,csv,90021e3761f080a67085a988e68b8916,pass,4,4,4,6023,539,10897.657,1260|10630|11505|11781,0|0|0|0,440|1731|1911|1941,53|238|16|232,read_file read_file|write_file|run_tests|stop
+qwen4-max,full-first,full,lookup,664b44d0aff34e38302aa33bd06788f5,pass,1,1,0,1552,58,1477.277,10023,0,1552,58,stop
+qwen4-max,full-first,compact,csv,04ac99517623e9452456fd85c866c1d7,pass,4,4,4,3813,770,12548.335,1260|10630|3419|3695,0|0|1|1,440|1731|806|836,53|392|140|185,read_file read_file|write_file|run_tests|stop
+qwen4-max,full-first,compact,lookup,bd94f67a5f510831b4da6aca2a18747d,pass,2,2,1,2052,147,3142.339,1556|10313,1|1,458|1594,64|83,read_file|stop
+qwen4-max,compact-first,compact,csv,e18aa2e2ede8e1bdc65145ff03423511,pass,4,4,4,3867,723,12161.376,1260|10630|3561|3837,0|0|1|1,440|1731|833|863,53|443|16|211,read_file read_file|write_file|run_tests|stop
+qwen4-max,compact-first,compact,lookup,0a7777173231e64094a39598049c1e63,pass,2,2,1,2052,107,3040.977,1556|10313,1|1,458|1594,49|58,read_file|stop
+qwen4-max,compact-first,full,csv,8d99d5549642cc885ea689352c1ec89b,pass,4,4,4,5913,601,10884.568,1260|10630|11258|11534,0|0|0|0,440|1731|1856|1886,53|364|16|168,read_file read_file|write_file|run_tests|stop
+qwen4-max,compact-first,full,lookup,72e7f4af961468cb112b8e0f0d9e6d0a,pass,1,1,0,1552,57,1549.288,10023,0,1552,57,stop

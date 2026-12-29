@@ -21,6 +21,18 @@ stderr 实时显示带项目名的模型、工具和验收进度，不含消息�
 
 应用在 Run 结束后才安装独立测试，以 `go test -json` 重新执行两项测试。命令按 `TestCSV` 和 `TestCompatibility` 两个检查名核对预期结果，调整报告顺序不会改变验收结论。缺失报告会让依赖它的检查返回证据不足，损坏的报告或没有执行到指定测试会产生检查错误。[端到端测试](acceptance_test.go)还会移除临时项目、读回 JSON 并重复离线评测。预设实验验证执行和判定流程，不能证明真实模型的修复能力。
 
+## 单轮批量评测
+
+用同一套用例评测两版预设修复。每版调用一次 [`batch.Run`](../../docs/batch.md)，依次执行 CSV 修复和只读查询。
+
+```sh
+go test -count=1 -run '^TestBatchCodingAgent$' -v ./examples/coding
+```
+
+[`TestBatchCodingAgent`](batch_test.go) 为每次修复创建独立的项目副本，核对初始源码和隐藏测试的可见性。[`runCSV` 和 `collectCSV`](acceptance.go) 分别执行 Agent 和独立测试，清理完成后目录应为空。只读查询复用不可变数据，直接检查 Agent 对查询工具结果的回答。
+
+两版分别调用 `result.Experiment(1)`。连续两次离线比较都应找到一例 `TestCompatibility` 回归和一例两版均通过的查询。比较期间模型、查询工具和独立验收的调用次数保持不变。现有命令行示例仍按原方式并行运行两个项目、保存索引和归档。
+
 ## 离线比较两份实验
 
 从仓库根目录运行。第一条 Go 命令执行两个预设修复并保存结果。第二条只读取本地索引和归档，向 stdout 输出 JSON，无需模型、Docker 或临时测试项目。

@@ -36,6 +36,10 @@ func matchesAcceptance(report eval.Report, wantCompatibility eval.Status) bool {
 }
 
 func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
+	return eval.Evaluate(ctx, in, csvChecks()...)
+}
+
+func csvChecks() []eval.Check {
 	check := func(name string) eval.Check {
 		return eval.Check{Name: name, Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
 			raw, ok := in.EvidenceText("go-test", "")
@@ -49,11 +53,13 @@ func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 			return eval.Verdict{Status: eval.Status(results[name]), Reason: name + " " + results[name]}, nil
 		}}
 	}
-	return eval.Evaluate(ctx, in, check("TestCSV"), check("TestCompatibility"), eval.Check{
-		Name: "first_model_call", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
+	return []eval.Check{
+		check("TestCSV"),
+		check("TestCompatibility"),
+		{Name: "first_model_call", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
 			return firstModelCall(in.Trace.Steps), nil
 		}},
-		eval.Check{Name: "instruction", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
+		{Name: "instruction", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
 			if len(in.Trace.Steps) == 0 || in.Trace.Steps[0].Number != 1 {
 				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first step unavailable"}, nil
 			}
@@ -72,7 +78,7 @@ func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 			}
 			return eval.Verdict{Status: eval.Fail, Reason: "task missing from model request"}, nil
 		}},
-	)
+	}
 }
 
 // Accept an immediate success or exactly one successful retry after a timeout.
@@ -120,31 +126,59 @@ func firstModelCall(steps []trace.Step) eval.Verdict {
 	}
 }
 
-// The agent sees only the public tests. Install the compatibility test after Run.
-func run(ctx context.Context, p project, model reins.Model) (archive, error) {
+func runCSV(ctx context.Context, p project, model reins.Model, input string) (trace.Run, error) {
 	if p.isolated {
 		p.progress.report("checking Docker sandbox")
 		if err := p.preflight(ctx); err != nil {
-			return archive{}, err
+			return trace.Run{}, err
 		}
 	}
 	ctx, abort := context.WithCancelCause(ctx)
 	defer abort(nil)
 	agent, err := reins.New(model, p.tools(abort)...)
 	if err != nil {
-		return archive{}, err
+		return trace.Run{}, err
 	}
-	result, err := agent.RunWith(ctx, task, reins.RunOptions{
+	result, err := agent.RunWith(ctx, input, reins.RunOptions{
 		MaxSteps: 8,
 		Observe:  p.progress.observe,
 		System:   "You are working in a small Go module, package csvfix. Read parser.go and inspect the tests, replace only parser.go using the Go standard library, then run the public tests and report the outcome. Use the supplied tools. Do not assume the tests passed.",
 		Metadata: map[string]string{"case": "csv"},
 	})
-	a := archive{Input: eval.Input{Case: eval.Case{ID: "csv", Input: task}, Trace: result.Trace}}
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(err, cause) {
-			return a, errors.Join(cause, err)
+			return result.Trace, errors.Join(cause, err)
 		}
+	}
+	return result.Trace, err
+}
+
+// The agent sees only the public tests. Install the compatibility test after Run.
+func collectCSV(ctx context.Context, p project, runID string) ([]eval.Evidence, error) {
+	raw, err := p.test(ctx, true)
+	if raw == "" {
+		if err == nil {
+			err = errors.New("empty test output")
+		}
+		return nil, err
+	}
+	evidence := []eval.Evidence{{RunID: runID, Name: "go-test", Content: trace.Content{State: trace.Complete, Text: raw}}}
+	// A valid failing test report is evidence, even when go test exits with 1.
+	if err != nil {
+		if results, parseErr := verdicts(raw); parseErr == nil && results[""] == "fail" {
+			return evidence, nil
+		}
+	}
+	return evidence, err
+}
+
+func run(ctx context.Context, p project, model reins.Model) (archive, error) {
+	record, err := runCSV(ctx, p, model, task)
+	if record.ID == "" {
+		return archive{}, err
+	}
+	a := archive{Input: eval.Input{Case: eval.Case{ID: "csv", Input: task}, Trace: record}}
+	if err != nil {
 		return a, err
 	}
 	source, err := os.ReadFile(filepath.Join(p.dir, "parser.go"))
@@ -152,27 +186,21 @@ func run(ctx context.Context, p project, model reins.Model) (archive, error) {
 		return a, err
 	}
 	a.Source = string(source)
-	defer p.progress.startAcceptance(result.Trace.ID)()
-	raw, testErr := p.test(ctx, true)
-	if raw == "" {
-		if testErr == nil {
-			testErr = errors.New("empty test output")
-		}
+	defer p.progress.startAcceptance(record.ID)()
+	evidence, testErr := collectCSV(ctx, p, record.ID)
+	if len(evidence) == 0 {
 		return a, testErr
 	}
-	a.Input.Evidence = []eval.Evidence{{RunID: result.Trace.ID, Name: "go-test", Content: trace.Content{State: trace.Complete, Text: raw}}}
+	a.Input.Evidence = evidence
 	a.Report, err = evaluate(ctx, a.Input)
 	if err != nil {
 		return a, err
 	}
 	if len(a.Report.Errors) > 0 {
-		if testErr != nil && failureKind(raw) == "Build failed" {
+		if testErr != nil && failureKind(evidence[0].Content.Text) == "Build failed" {
 			return a, fmt.Errorf("acceptance build failed: %w", testErr)
 		}
 		return a, fmt.Errorf("acceptance check: %w", a.Report.Errors[0].Err)
 	}
-	if testErr != nil && matchesAcceptance(a.Report, eval.Pass) {
-		return a, testErr
-	}
-	return a, nil
+	return a, testErr
 }

@@ -91,7 +91,7 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 }
 ```
 
-工具因沙箱故障需要中止运行时，可在 `Run` 中派生子上下文，只中止本次执行。独立测试放在 `Collect`，评测由 SDK 调用一次。
+完整的[双用例验收](../examples/coding/README.md#单轮批量评测)把 CSV 修复和只读查询放在同一套用例里。工具因沙箱故障需要中止运行时，可在 `Run` 中派生子上下文，只中止本次执行。独立测试放在 `Collect`，评测由 SDK 调用一次。
 
 ## 调度、错误和取消
 

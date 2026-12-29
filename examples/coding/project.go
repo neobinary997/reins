@@ -21,6 +21,7 @@ var fixture embed.FS
 type project struct {
 	dir      string
 	isolated bool
+	progress *progress
 }
 
 const sandboxImage = "golang:1.25-alpine"
@@ -65,7 +66,7 @@ func prepare(dir string, isolated bool) (project, error) {
 			return project{}, err
 		}
 	}
-	return project{dir, isolated}, nil
+	return project{dir: dir, isolated: isolated}, nil
 }
 
 // Run only the fixed project test command. Live model code is never run on the host.

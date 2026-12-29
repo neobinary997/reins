@@ -75,6 +75,7 @@ func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 // The agent sees only the public tests. Install the compatibility test after Run.
 func run(ctx context.Context, p project, model reins.Model) (archive, error) {
 	if p.isolated {
+		p.progress.report("checking Docker sandbox")
 		if err := p.preflight(ctx); err != nil {
 			return archive{}, err
 		}
@@ -87,6 +88,7 @@ func run(ctx context.Context, p project, model reins.Model) (archive, error) {
 	}
 	result, err := agent.RunWith(ctx, task, reins.RunOptions{
 		MaxSteps: 8,
+		Observe:  p.progress.observe,
 		System:   "You are working in a small Go module, package csvfix. Read parser.go and inspect the tests, replace only parser.go using the Go standard library, then run the public tests and report the outcome. Use the supplied tools. Do not assume the tests passed.",
 		Metadata: map[string]string{"case": "csv"},
 	})
@@ -102,6 +104,7 @@ func run(ctx context.Context, p project, model reins.Model) (archive, error) {
 		return a, err
 	}
 	a.Source = string(source)
+	defer p.progress.startAcceptance(result.Trace.ID)()
 	raw, testErr := p.test(ctx, true)
 	if raw == "" {
 		if testErr == nil {

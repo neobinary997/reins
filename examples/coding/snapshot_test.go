@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -110,5 +111,35 @@ func TestReadSnapshotsValidation(t *testing.T) {
 	cancel()
 	if _, err := tool.Execute(ctx, json.RawMessage(valid)); err != ctx.Err() {
 		t.Errorf("canceled retrieval returned %v, want %v", err, ctx.Err())
+	}
+}
+
+func TestReadSnapshotsConditionalMarker(t *testing.T) {
+	const args = `{"ref":"parser.go@v1"}`
+	original := "package parser\n" + strings.Repeat("// old version\n", 80)
+	var standard readSnapshots
+	conditional := readSnapshots{conditional: true}
+	if !reflect.DeepEqual(standard.tool().Definition, conditional.tool().Definition) {
+		t.Fatal("conditional marker changed the tool definition")
+	}
+	for _, tc := range []struct {
+		store  *readSnapshots
+		marker string
+	}{
+		{&standard, `Archived previous content. Retrieve with read_snapshot({"ref":"parser.go@v1"})`},
+		{&conditional, `Archived previous content. Only if the task requires information from the previous version, retrieve with read_snapshot({"ref":"parser.go@v1"})`},
+	} {
+		messages := snapshotBatch("read_file", `{"path":"parser.go"}`, original)
+		messages = append(messages, snapshotBatch("write_file", `{"content":"package parser\n"}`, "Updated parser.go")...)
+		if n := tc.store.compress(messages); n != 1 {
+			t.Fatalf("replacement count = %d, want 1", n)
+		}
+		if got := messages[1].Result.Content; got != tc.marker {
+			t.Errorf("marker = %q, want %q", got, tc.marker)
+		}
+		got, err := tc.store.tool().Execute(context.Background(), json.RawMessage(args))
+		if err != nil || got != original {
+			t.Errorf("retrieval: length %d, error %v", len(got), err)
+		}
 	}
 }

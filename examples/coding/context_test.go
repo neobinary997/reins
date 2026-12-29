@@ -227,7 +227,7 @@ func scriptedRevision(_ context.Context, req reins.Request) (reins.Reply, error)
 		return reins.Reply{}, err
 	}
 	original := req.Messages[2].Result.Content
-	if ref, ok := strings.CutPrefix(original, snapshotPrefix); ok {
+	if _, ref, ok := strings.Cut(original, "read_snapshot("); ok {
 		last := req.Messages[len(req.Messages)-1].Result
 		if last == nil {
 			return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{{
@@ -241,13 +241,13 @@ func scriptedRevision(_ context.Context, req reins.Request) (reins.Reply, error)
 	return reins.Reply{FinishReason: reins.FinishStop, Text: before + "\n" + after}, nil
 }
 
-var contextVariants = []string{"full", "compact", "replaced", "recoverable"}
+var contextVariants = []string{"full", "compact", "replaced", "recoverable", "conditional"}
 
 func TestContextCompression(t *testing.T) {
 	compareContext(t, nil, 0)
 }
 
-// Each order runs twelve fresh samples with at most 4*(8+3+3) requests.
+// Each order runs fifteen fresh samples with at most 5*(8+3+3) requests.
 func TestLiveContextCompression(t *testing.T) {
 	if os.Getenv("REINS_TEST_CONTEXT_LIVE") != "1" {
 		t.Skip("requires explicit opt-in, Docker and model credentials")
@@ -280,13 +280,13 @@ func contextSuite(live *reins.Model) batch.Suite {
 		}
 		return eval.Verdict{Status: status, Reason: "stop reason: " + string(in.Trace.StopReason)}, nil
 	}}
-	suite := batch.Suite{Revision: "context-v3-scripted", Cases: []batch.Case{
+	suite := batch.Suite{Revision: "context-v4-scripted", Cases: []batch.Case{
 		{Task: eval.Case{ID: "csv", Input: task}, Checks: append(csvChecks(), completed), Required: []string{"completed", "TestCSV", "TestCompatibility"}},
 		{Task: eval.Case{ID: "lookup", Input: lookupTask}, Checks: []eval.Check{eval.OutputEquals(lookupAnswer), completed}, Required: []string{"completed", "output_equals"}},
 		{Task: eval.Case{ID: "revision", Input: revisionTask}, Checks: []eval.Check{eval.OutputEquals(revisionAnswer), completed}, Required: []string{"completed", "output_equals"}},
 	}}
 	if live != nil {
-		suite.Revision = "context-v3-docker-" + live.Name
+		suite.Revision = "context-v4-docker-" + live.Name
 	}
 	return suite
 }
@@ -330,9 +330,10 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 		if live != nil {
 			m = *live
 		}
-		var snapshots readSnapshots
+		snapshots := readSnapshots{conditional: s.Variant == "conditional"}
+		withSnapshots := s.Variant == "recoverable" || s.Variant == "conditional"
 		var extra []reins.Tool
-		if s.Variant == "recoverable" {
+		if withSnapshots {
 			extra = []reins.Tool{snapshots.tool()}
 		}
 		generate := m.Generate
@@ -344,7 +345,7 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 				n = omitOldReads(req.Messages)
 			case "replaced":
 				n = omitReplacedReads(req.Messages)
-			case "recoverable":
+			case "recoverable", "conditional":
 				n = snapshots.compress(req.Messages)
 				// Keep requests identical to full until a snapshot exists.
 				isSnapshot := func(tool reins.ToolDefinition) bool { return tool.Name == "read_snapshot" }
@@ -388,7 +389,7 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 					}
 				case "revision":
 					want = []int{1}
-					if s.Variant == "recoverable" {
+					if withSnapshots {
 						want = []int{1, 1}
 						if snapshots.restored != 1 || snapshots.bytes != len(src)+len(padding) {
 							t.Error("expected the exact original file to be retrieved once")

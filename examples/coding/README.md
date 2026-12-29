@@ -39,7 +39,9 @@ go test -count=1 -run '^TestBatch(CodingAgent|SharedProjectDetectsResidue)$' -v 
 
 ### 上下文压缩对比
 
-[上下文实验](../../docs/context-compression.md)比较完整保留、按批次裁剪、改写后裁剪和可恢复裁剪。前三种策略沿用上轮规则。第四种在成功改写且新版全文仍可见时，将旧正文换成引用。模型可用 [`read_snapshot`](recovery_test.go) 取回本次运行的旧版。离线测试覆盖 CSV 修复、只读追问和改写前后对照，最后一项预期只有完整保留和可恢复裁剪能还原两条记录。
+[上下文实验](../../docs/context-compression.md)比较完整保留、按批次裁剪、改写后裁剪和两种可恢复裁剪提示。后两组都在成功改写且新版全文仍可见时将旧正文换成引用，模型可用 [`read_snapshot`](recovery_test.go) 取回本次运行的旧版。`conditional` 在 `recoverable` 的提示中加了一项条件，只有任务需要旧版信息时才取回。模型自行决定是否调用工具。
+
+离线测试覆盖 CSV 修复、只读追问和改写前后对照，最后一项预期完整保留和两种可恢复裁剪都能还原两条记录。[提示对照测试](snapshot_test.go)逐字检查两种提示，并验证工具定义、快照引用和取回正文一致。
 
 ```sh
 go test -count=1 -v -run '^Test(OmitOldReads|OmitReplacedReads|ReadSnapshots.*|ContextCompression)$' ./examples/coding

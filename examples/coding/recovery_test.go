@@ -12,9 +12,10 @@ import (
 // Each sample owns one store. Only successful reads of parser.go that
 // qualify for replacement can populate it, never arbitrary file paths.
 type readSnapshots struct {
-	byRef    map[string]string
-	restored int
-	bytes    int
+	conditional bool
+	byRef       map[string]string
+	restored    int
+	bytes       int
 }
 
 func (s *readSnapshots) compress(messages []reins.Message) int {
@@ -25,19 +26,21 @@ func (s *readSnapshots) compress(messages []reins.Message) int {
 		// Each Generate sees the full history again. Reuse the same reference.
 		for ref, saved := range s.byRef {
 			if saved == body {
-				return snapshotMarker(ref)
+				return s.marker(ref)
 			}
 		}
 		ref := fmt.Sprintf("parser.go@v%d", len(s.byRef)+1)
 		s.byRef[ref] = body
-		return snapshotMarker(ref)
+		return s.marker(ref)
 	})
 }
 
-const snapshotPrefix = "Archived previous content. Retrieve with read_snapshot("
-
-func snapshotMarker(ref string) string {
-	return snapshotPrefix + `{"ref":"` + ref + `"})`
+func (s *readSnapshots) marker(ref string) string {
+	prefix := "Archived previous content. Retrieve with "
+	if s.conditional {
+		prefix = "Archived previous content. Only if the task requires information from the previous version, retrieve with "
+	}
+	return prefix + `read_snapshot({"ref":"` + ref + `"})`
 }
 
 func (s *readSnapshots) tool() reins.Tool {

@@ -13,7 +13,7 @@ import (
 )
 
 // File access is restricted to two known files. Never join an arbitrary model path.
-func (p project) tools() []reins.Tool {
+func (p project) tools(abort context.CancelCauseFunc) []reins.Tool {
 	tool := func(name, description, schema string, run func(context.Context, string) (string, error)) reins.Tool {
 		return reins.Tool{
 			Definition: reins.ToolDefinition{Name: name, Description: description, Parameters: json.RawMessage(schema)},
@@ -66,9 +66,37 @@ func (p project) tools() []reins.Tool {
 		tool("run_tests", "Run the public Go tests.", `{"type":"object","properties":{},"additionalProperties":false}`, func(ctx context.Context, _ string) (string, error) {
 			out, err := p.test(ctx, false)
 			if err != nil {
-				return fmt.Sprintf("Tests failed. %.3000s", out), err
+				if kind := failureKind(out); kind != "" {
+					return fmt.Sprintf("%s. %.3000s", kind, out), err
+				}
+				// An unavailable runner cannot be fixed by editing the candidate.
+				if p.isolated {
+					err = fmt.Errorf("Docker test environment unavailable: %w", err)
+				}
+				abort(err)
+				return "", err
 			}
 			return "Tests passed.", nil
 		}),
+	}
+}
+
+// Retain Go 1.22's plain compiler diagnostics alongside newer JSON build events.
+func failureKind(raw string) string {
+	if strings.HasPrefix(raw, "# example.org/csvfix") {
+		return "Build failed"
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	for {
+		var event struct{ Action, Package, Test, FailedBuild string }
+		if dec.Decode(&event) != nil {
+			return ""
+		}
+		if event.Action == "build-fail" || event.FailedBuild != "" {
+			return "Build failed"
+		}
+		if event.Package == "example.org/csvfix" && event.Action == "fail" && event.Test != "" {
+			return "Tests failed"
+		}
 	}
 }

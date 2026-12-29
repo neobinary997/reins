@@ -73,6 +73,9 @@ func execute(ctx context.Context, out string, m reins.Model, isolated bool, want
 	}
 	a, runErr := run(ctx, p, m)
 	record := a.Input.Trace
+	if runErr != nil && record.ID == "" {
+		return runErr
+	}
 	s := record.Summary()
 	fmt.Printf("%s %s stop=%s steps=%d attempts=%d tools=%d duration=%s\n", m.Name, record.ID, record.StopReason, s.Steps, s.Attempts, s.ToolCalls, s.Duration.Round(time.Millisecond))
 	for _, step := range record.Steps {

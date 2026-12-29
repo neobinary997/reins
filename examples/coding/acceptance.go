@@ -74,7 +74,14 @@ func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 
 // The agent sees only the public tests. Install the compatibility test after Run.
 func run(ctx context.Context, p project, model reins.Model) (archive, error) {
-	agent, err := reins.New(model, p.tools()...)
+	if p.isolated {
+		if err := p.preflight(ctx); err != nil {
+			return archive{}, err
+		}
+	}
+	ctx, abort := context.WithCancelCause(ctx)
+	defer abort(nil)
+	agent, err := reins.New(model, p.tools(abort)...)
 	if err != nil {
 		return archive{}, err
 	}
@@ -85,6 +92,9 @@ func run(ctx context.Context, p project, model reins.Model) (archive, error) {
 	})
 	a := archive{Input: eval.Input{Case: eval.Case{ID: "csv", Input: task}, Trace: result.Trace}}
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil && !errors.Is(err, cause) {
+			return a, errors.Join(cause, err)
+		}
 		return a, err
 	}
 	source, err := os.ReadFile(filepath.Join(p.dir, "parser.go"))
@@ -105,6 +115,9 @@ func run(ctx context.Context, p project, model reins.Model) (archive, error) {
 		return a, err
 	}
 	if len(a.Report.Errors) > 0 {
+		if testErr != nil && failureKind(raw) == "Build failed" {
+			return a, fmt.Errorf("acceptance build failed: %w", testErr)
+		}
 		return a, fmt.Errorf("acceptance check: %w", a.Report.Errors[0].Err)
 	}
 	if testErr != nil && a.Report.Results[0].Status == eval.Pass && a.Report.Results[1].Status == eval.Pass {

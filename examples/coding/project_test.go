@@ -47,6 +47,9 @@ func TestIsolatedFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := p.preflight(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	raw, cmdErr := p.test(context.Background(), true)
 	got, err := verdicts(raw)
 	if err != nil || got["TestCSV"] != "fail" || got["TestCompatibility"] != "pass" || cmdErr == nil {

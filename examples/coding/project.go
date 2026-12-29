@@ -23,6 +23,30 @@ type project struct {
 	isolated bool
 }
 
+const sandboxImage = "golang:1.25-alpine"
+
+func (p project) sandbox(ctx context.Context, args ...string) *exec.Cmd {
+	flags := []string{"run", "--rm", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+		"--user=65534:65534", "--memory=1g", "--cpus=2", "--pids-limit=256", "--tmpfs=/tmp:rw,exec,size=512m",
+		"-e", "GOCACHE=/tmp/cache", "-e", "GOPROXY=off", "-e", "GOTOOLCHAIN=local",
+		"--mount", "type=bind,source=" + p.dir + ",target=/src,readonly", "-w", "/src", sandboxImage, "timeout", "80"}
+	return exec.CommandContext(ctx, "docker", append(flags, args...)...)
+}
+
+// Exercise the actual image and mounts without executing any project code.
+func (p project) preflight(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := p.sandbox(ctx, "sh", "-ec", "test -r go.mod && test -r parser.go && test -r parser_test.go && test -w /tmp && go version")
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return fmt.Errorf("Docker preflight failed: check the service, local %s image and project mount: %w", sandboxImage, err)
+	}
+	return nil
+}
+
 func prepare(dir string, isolated bool) (project, error) {
 	dir = filepath.Join(dir, "project")
 	if err := os.Mkdir(dir, 0755); err != nil {
@@ -61,11 +85,7 @@ func (p project) test(ctx context.Context, acceptance bool) (string, error) {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = p.dir
 	if p.isolated {
-		flags := []string{"run", "--rm", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-			"--user=65534:65534", "--memory=1g", "--cpus=2", "--pids-limit=256", "--tmpfs=/tmp:rw,exec,size=512m",
-			"-e", "GOCACHE=/tmp/cache", "-e", "GOPROXY=off", "-e", "GOTOOLCHAIN=local",
-			"--mount", "type=bind,source=" + p.dir + ",target=/src,readonly", "-w", "/src", "golang:1.25-alpine", "timeout", "80", "go"}
-		cmd = exec.CommandContext(ctx, "docker", append(flags, args...)...)
+		cmd = p.sandbox(ctx, append([]string{"go"}, args...)...)
 	} else {
 		cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOTOOLCHAIN=local", "GOFLAGS=")
 	}
@@ -77,7 +97,10 @@ func (p project) test(ctx context.Context, acceptance bool) (string, error) {
 	}
 	if err != nil {
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || out.buf.Len() == 0 {
+			if p.isolated {
+				return "", fmt.Errorf("Docker test command failed: check the sandbox and resource limits: %w", err)
+			}
 			return "", fmt.Errorf("test command: %w: %.512s", err, out.buf.String())
 		}
 	}

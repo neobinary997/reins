@@ -99,7 +99,9 @@ func TestFileBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range p.tools() {
+	_, abort := context.WithCancelCause(context.Background())
+	defer abort(nil)
+	for _, tool := range p.tools(abort) {
 		for _, bad := range []string{`{"path":"../parser.go"}`, `{"path":"compat_test.go"}`, `{"path":"parser_test.go","content":"replacement"}`, `{"command":"go version"}`} {
 			if _, err := tool.Execute(context.Background(), json.RawMessage(bad)); err == nil {
 				t.Fatalf("%s accepted %s", tool.Definition.Name, bad)
@@ -113,4 +115,73 @@ func TestLiveRequiresKey(t *testing.T) {
 	if err := deepSeek(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "DASHSCOPE_API_KEY") {
 		t.Fatalf("expected a missing credential error before execution, got %v", err)
 	}
+}
+
+func TestSandboxFailureStopsModel(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		docker    string
+		wantCalls int
+	}{
+		{"missing CLI", "", 0},
+		{"unavailable image", "exit 125", 0},
+		{"failed mount", "exit 1", 0},
+		{"lost service", `case "$*" in
+			*"go version"*) exit 0 ;;
+			*) exit 125 ;;
+		esac`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := prepare(t.TempDir(), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := t.TempDir()
+			if tc.docker != "" {
+				if err := os.WriteFile(bin+"/docker", []byte("#!/bin/sh\n"+tc.docker+"\n"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", bin)
+			calls := 0
+			m := reins.Model{Name: "fake", Generate: func(context.Context, reins.Request) (reins.Reply, error) {
+				calls++
+				if calls == 1 {
+					return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{{ID: "a", Name: "run_tests", Arguments: json.RawMessage("{}")}}}, nil
+				}
+				return reins.Reply{FinishReason: reins.FinishStop, Text: "done"}, nil
+			}}
+			a, err := run(context.Background(), p, m)
+			if calls != tc.wantCalls || err == nil || !strings.Contains(err.Error(), "Docker") || (a.Input.Trace.ID == "") != (calls == 0) {
+				t.Fatalf("model calls=%d, run=%q, err=%v", calls, a.Input.Trace.ID, err)
+			}
+		})
+	}
+}
+
+func TestPublicTestFeedback(t *testing.T) {
+	p, err := prepare(t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, abort := context.WithCancelCause(context.Background())
+	defer abort(nil)
+	for _, tool := range p.tools(abort) {
+		if tool.Definition.Name != "run_tests" {
+			continue
+		}
+		for _, want := range []string{"Tests failed.", "Build failed."} {
+			if want == "Build failed." {
+				if err := os.WriteFile(p.dir+"/parser.go", []byte("package csvfix\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := tool.Execute(ctx, json.RawMessage("{}"))
+			if err == nil || ctx.Err() != nil || !strings.HasPrefix(out, want) {
+				t.Fatalf("want recoverable %s, got %q, %v, context=%v", want, out, err, ctx.Err())
+			}
+		}
+		return
+	}
+	t.Fatal("missing run_tests")
 }

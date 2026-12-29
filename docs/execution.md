@@ -48,6 +48,8 @@
 
 运行中断后仍可追问。已启动的运行即使返回错误，Session 仍会保存本次输入和已接受的完整消息。工具结果的 `Source` 为 `tool` 或 `loop`。查看 `ErrorKind` 和 `InterruptedBy` 可区分未执行（`not_executed`）和结果未知（`outcome_unknown`），并确认中断原因。SDK 不会重放历史中的调用。下一次运行会把历史发给模型，启用模型输入采集时要考虑历史中的敏感内容。
 
+自管持久化时，损坏的工具参数会让直接序列化 `result.Messages` 或 `session.History()` 失败，合法 JSON 中的空白也可能被重写。[历史编解码示例](../history_codec_example_test.go)将每批消息的参数按字节保存，恢复后再交给 `RunWith`。存储 Session 时另存各 Turn 的 Run ID。该示例使用独立的应用格式，包含原始正文和参数，Base64 不提供脱敏或加密。
+
 ## 对照事件和记录
 
 事件按单次运行内的发生顺序交付，使用 `RunID`、`StepID` 和 `RecordID` 定位记录。模型适配器返回后，Loop 按报告顺序发出 `AttemptReported`，随后发出 `ModelFinished`。事件时间表示交付时刻，提供商请求的时间见 Attempt。

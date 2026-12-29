@@ -1,18 +1,18 @@
 # 批量评测
 
-[`batch.Run`](../batch/batch.go) 按声明顺序串行执行一套用例，逐例调用应用提供的环境准备和清理函数。**当前支持一轮，每个用例至多执行一次。** 运行两版 Agent 时，复用相同用例集，分别传入各版本的准备函数和独立的批次 ID。两份实验可以直接交给 [`eval.Compare`](experiments.md)。
+[`batch.Run`](../batch/batch.go) 串行执行一套用例，默认一轮。`Repeats: 3` 会把整套用例跑三轮，每个样本都重新准备环境。**一轮对应一份实验。** 运行两版 Agent 时，复用相同用例集，分别传入各版本的准备函数和独立的批次 ID。按轮取出两版的实验，交给 [`eval.Compare`](experiments.md)。
 
 批量执行会调用应用配置的模型和工具。只想更换检查规则时，可以直接对已保存的证据[离线评测](evaluation.md)。`batch` 仅依赖标准库、`eval` 和 `trace`，无需调整 Agent、Loop 或 Trace v1。
 
 ## 用例集与调用方式
 
-先运行[只读查询示例](../batch/example_test.go)。两项查询都正常结束。茶的库存符合预期，咖啡的库存与预期不符。
+先运行[示例](../batch/example_test.go)。`ExampleRun` 只读查询两项库存，茶的库存符合预期，咖啡的库存与预期不符。`ExampleRun_repeats` 每轮从 7 份库存开始，售出 1 份，三轮都应剩下 6 份。
 
 ```sh
-go test -count=1 -run '^ExampleRun$' -v ./batch
+go test -count=1 -run '^ExampleRun' -v ./batch
 ```
 
-下面的片段放在返回 `(eval.Experiment, error)` 的函数中。应用提供 CSV 任务、检查函数和 `prepare`，后者根据 `sample.Task.ID` 准备项目或只读查询。
+下面的片段放在返回 `([]eval.Experiment, error)` 的函数中。应用提供 CSV 任务、检查函数和 `prepare`，后者根据 `sample.Task.ID` 准备项目或只读查询。
 
 ```go
 suite := batch.Suite{
@@ -31,23 +31,42 @@ suite := batch.Suite{
 	},
 }
 result, err := batch.Run(ctx, suite, batch.Options{
-	ID: "base", Variant: "prompt-v1",
+	ID: "base", Variant: "prompt-v1", Repeats: 3,
 }, prepare)
 if err != nil {
 	// Inspect result.Samples here if the batch stopped early.
-	return eval.Experiment{}, err
+	return nil, err
 }
-return result.Experiment(1)
+rounds := make([]eval.Experiment, result.Repeats)
+for i := range rounds {
+	rounds[i], err = result.Experiment(i + 1)
+	if err != nil {
+		return nil, err
+	}
+}
+return rounds, nil
 ```
 
 - `Suite.Revision` 对应 `Experiment.SuiteRevision`。固定任务、初始数据、工具、预算和验收规则。改变固定条件时更新版本。原始输入只存在 `Task` 中，从 `Task.ID` 和 `Required` 生成 `eval.CaseSpec`。
-- `Options.ID` 唯一标识一批，`Variant` 标识所测配置。`Repeats` 和 `Parallelism` 当前只接受 0 或 1，均表示一轮串行执行。`Timeout` 覆盖单个样本从准备到评测的时间，零值沿用父上下文。`CleanupTimeout` 单独限制清理时间，零值取 10 秒。
-- 调用外部代码前验证**整份计划**。批次 ID、配置版本、套件版本和用例集必须非空，用例 ID 唯一，每项检查有唯一名称及函数，必选集合非空、无重复且全部有对应检查。准备函数不能为空，时限不能为负。错误包装 `eval.ErrInvalidInput`，不创建环境、不产生调用费用。
-- 执行器复制用例元数据、必选名和检查切片。每次准备都收到独立快照。应用负责隔离闭包中的可变状态，并根据用例数、步数和重试策略估算费用。
+- `Options.ID` 唯一标识一批，`Variant` 标识所测配置。`Repeats` 是总轮数，0 和 1 均执行一轮，负数无效。`Parallelism` 当前只接受 0 或 1。`Timeout` 覆盖单个样本从准备到评测的时间，零值沿用父上下文。`CleanupTimeout` 单独限制清理时间，零值取 10 秒。
+- 调用外部代码前验证**整份计划**。批次 ID、配置版本、套件版本和用例集必须非空，用例 ID 唯一，每项检查有唯一名称及函数，必选集合非空、无重复且全部有对应检查。准备函数不能为空，时限不能为负。样本总数或结果切片字节数超出 `int` 范围时也会拒绝执行。错误包装 `eval.ErrInvalidInput`，不创建环境、不产生调用费用。
+- 执行器在首轮前复制用例元数据、必选名和检查切片。所有轮次使用同一份计划，每次准备都收到独立快照。应用负责隔离闭包中的可变状态，并根据用例数、总轮数、步数和重试策略估算费用。
+
+### 重复运行
+
+上例在一个批次中安排六个样本。每轮都按声明顺序执行，上一轮最后一个环境清理完成后才开始下一轮。即使第一轮修复成功，第二轮仍要从原始缺陷开始。
+
+| 轮次 | `Result.Samples` 中的位置 | 执行顺序 | 实验 ID |
+| --- | --- | --- | --- |
+| 1 | 0、1 | CSV 修复 → 只读查询 | `base/1` |
+| 2 | 2、3 | CSV 修复 → 只读查询 | `base/2` |
+| 3 | 4、5 | CSV 修复 → 只读查询 | `base/3` |
+
+每个样本独立计时，普通失败不增加样本，后续轮次照常执行。只有能隔离副作用或允许重复执行的任务才适合多轮评测。删除目录无法撤销外部写入。
 
 ## 环境如何重置
 
-每个样本由 `(批次 ID, 轮次, 用例 ID)` 唯一标识。轮次从 1 开始，调度前就确定。Run ID 在实际启动后产生。一次 Run 中的模型重试只增加 Attempt。
+每个样本由 `(批次 ID, 轮次, 用例 ID)` 唯一标识。轮次从 1 开始，调度前就确定。Run ID 在实际启动后产生，必须在整个批次内唯一，包括超时后只留下 Trace 的运行。一次 Run 中的模型重试只增加 Attempt。
 
 ```go
 type Sample struct {
@@ -109,13 +128,11 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 
 清理用 `context.WithoutCancel` 保留上下文值并另设有限的清理期限。超时信号要求回调协作退出，SDK 会等回调返回再清理。环境回调发生同步 panic 时记录阶段和 `batch.ErrCallbackPanic`，省略 panic 内容，停止新调度，执行已交回且尚未调用的清理函数。清理本身失败或 panic 不重试。检查函数的 panic 继续由 `eval.Evaluate` 隔离。
 
-已经开始的样本不自动补跑。删除工作目录无法撤回外部写入，应用应隔离有副作用的操作。
-
 ## 结果与比较
 
 ### 保留完整计划
 
-`Result` 保存批次 ID、配置版本、固定条件版本、重复次数、用例清单和 `Samples`。每个计划位置都有一条记录，即使还没启动。每条记录保留轮次、用例 ID、执行状态、可用的 Run ID 和停止原因、可选的 `eval.Report` 及各阶段错误。
+`Result` 保存批次 ID、配置版本、固定条件版本、实际采用的总轮数、用例清单和 `Samples`。`Cases` 只列一次用例，`Samples` 按轮次和用例顺序保留每个计划位置，即使还没启动。每条记录保留轮次、用例 ID、执行状态、可用的 Run ID 和停止原因、可选的 `eval.Report` 及各阶段错误。
 
 `Status` 区分 `not_started`、`completed`、`error`、`timeout` 和 `canceled`。`Outcome` 沿用已有[必选检查规则](experiments.md#应用指定验收条件)，缺报告为 `unknown`。正常跑完且测试失败的样本是 `completed` 和 `fail`。验收通过后清理失败是 `error` 和 `pass`。若取消后清理也失败，保留取消和清理两项事实。
 
@@ -123,13 +140,15 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 
 ### 生成实验
 
-[`result.Experiment(1)`](../batch/result.go) 返回独立的 `eval.Experiment` 快照，ID 为 `批次ID/1`。计划始终完整，只装入实际取得的报告，包括检查中断时的部分报告。修改公开的样本或先前导出的报告不会改变下次导出的检查结论。取消或清理失败时仍可取出有效实验。轮次越界、计划无效或运行数据冲突时返回包装了 `eval.ErrInvalidInput` 的错误。
+[`result.Experiment(round)`](../batch/result.go) 返回第 `round` 轮独立的 `eval.Experiment` 快照，ID 为 `批次ID/轮次`。每份实验都包含完整用例计划，只装入该轮实际取得的报告，包括检查中断时的部分报告。修改公开的样本或先前导出的报告不会改变下次导出的检查结论。
+
+例如第二轮 CSV 验收完成后清理失败，第一轮仍有两份报告，第二轮有一份，第三轮只保留计划。取消时同样可以导出未启动轮次的计划。越界轮次和无效计划返回包装了 `eval.ErrInvalidInput` 的错误。若出现跨轮 Run ID 重复或证据归属冲突，整批拒绝导出，各样本已有的判定仍保留在 `Samples` 中。见[重复运行测试](../batch/repeats_test.go)。
 
 用 `experiment.Outcomes()` 查看本版每个用例的结论，用 `eval.Compare(base, candidate)` 比较两版。序列化 `Result` 只会得到包含计划、标识、状态、结论和出错阶段的索引，读回索引无法恢复实验。需要离线比较时另存实验，需要重新评测时另存 `Input`。应用负责保护原始证据和检查理由。
 
 ## 后续设计（尚未实现）
 
-**一轮对应一份实验。** 计划让两例各运行三轮，得到六个独立样本和三份实验。每轮恢复相同的起始快照。调度前检查样本总数是否溢出。有限并发的上限覆盖准备到清理，整轮清理完成后才开始下一轮。结果按轮次和声明顺序返回。多轮归档需核对各轮每例到 Run ID 的映射，包含有 Trace 却无报告的样本。
+有限并发的上限将覆盖准备到清理，整轮清理完成后才开始下一轮。结果仍按轮次和声明顺序返回。多轮归档需核对各轮每例到 Run ID 的映射，包含有 Trace 却无报告的样本。
 
 先按用例报告通过、失败、未知和计划次数。单个版本的观测通过率为 `通过 / (通过 + 失败)`，分母为零时留空。始终同时显示覆盖数。例如三次计划中两次通过、一次准备失败，应显示“通过 2/2，覆盖 2/3，准备失败 1 次”。
 
@@ -146,5 +165,4 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 
 草案阶段用临时串行程序试跑了上表的合成结果，调用现有的 `Agent.Run`、`eval.Evaluate` 和 `eval.Compare`。两版共 12 个计划样本，其中一次在创建目录后模拟准备失败，得到 11 个独立 Run 和 12 次清理。每次验收在目录中写入标记文件，独立目录下没有样本读到旧标记。对照组故意让 6 个样本共用目录并保留标记，后 5 次都读到了旧文件。另用只读查询验证可省略采集和清理。试验只验证数据衔接和隔离方法，以下仍需正式实现与测试。
 
-1. **加入重复与隔离。** 两例各三轮，得到六个独立样本。第一轮写入标记并安装隐藏测试，后续轮次都看不到。故意共享目录作反例。模拟准备失败、执行中断和检查出错，核对清理次数、缺失位置和每轮报告归属。
-2. **加入有限并发和跨轮汇总。** 用通道控制启动、取消、清理和乱序完成。并发峰值不超限，取消后不再准备新环境，所有已交回的清理函数恰好执行一次。用上表验证配对分母和覆盖率。移除环境后从归档重复比较，确认没有新增模型或工具调用。
+**加入有限并发和跨轮汇总。** 用通道控制启动、取消、清理和乱序完成。并发峰值不超限，取消后不再准备新环境，所有已交回的清理函数恰好执行一次。用上表验证配对分母和覆盖率。移除环境后从归档重复比较，确认没有新增模型或工具调用。

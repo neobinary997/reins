@@ -1,5 +1,5 @@
 // Package batch runs evaluations in order using an environment supplied by
-// the application for each case. It has no model or storage dependencies.
+// the application for each case in each round. It has no model or storage dependencies.
 package batch
 
 import (
@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -33,8 +35,9 @@ type Case struct {
 type Options struct {
 	ID      string
 	Variant string
-	// Only one serial round is supported. Both fields accept 0 or 1.
-	Repeats     int
+	// Repeats is the total number of rounds. Zero selects one round.
+	Repeats int
+	// Parallelism accepts 0 or 1 for serial execution.
 	Parallelism int
 	// Timeout covers preparation through evaluation. Zero uses the parent deadline.
 	Timeout time.Duration
@@ -43,6 +46,7 @@ type Options struct {
 }
 
 // Sample is an isolated copy of the task assigned to one environment.
+// Round is one-based. Each round starts with the same suite snapshot.
 type Sample struct {
 	BatchID string
 	Variant string
@@ -50,8 +54,9 @@ type Sample struct {
 	Task    eval.Case
 }
 
-// Prepare creates a fresh environment for a sample. A non-nil Close is called
-// even if Prepare also returns an error. Prepare owns resources until it returns.
+// Prepare creates a fresh environment for each sample, including repeated cases.
+// The application must reset mutable resources and callback state. A non-nil
+// Close is called even on error. Prepare owns resources until it returns.
 type Prepare func(context.Context, Sample) (Environment, error)
 
 // Environment owns one sample's mutable state. Run must return the trace of
@@ -68,7 +73,7 @@ type Environment struct {
 var ErrCallbackPanic = errors.New("batch: environment callback panicked")
 
 // Run validates the entire suite before invoking any callbacks, then executes
-// one serial round. Ordinary sample errors are recorded in Result.Samples.
+// each round in suite order. Ordinary sample errors are recorded in Result.Samples.
 // Cancellation, invalid data, environment panics and cleanup errors stop scheduling
 // and return the available result. Callbacks must cooperate with cancellation.
 func Run(ctx context.Context, suite Suite, opts Options, prepare Prepare) (Result, error) {
@@ -76,22 +81,34 @@ func Run(ctx context.Context, suite Suite, opts Options, prepare Prepare) (Resul
 	if err != nil {
 		return Result{}, err
 	}
+	if opts.Repeats == 0 {
+		opts.Repeats = 1
+	}
+	// Check both the sample count and the slice's byte size before multiplying.
+	maxSamples := math.MaxInt / int(reflect.TypeFor[SampleResult]().Size())
+	if opts.Repeats > maxSamples/len(cases) {
+		return Result{}, fmt.Errorf("%w: sample plan too large", eval.ErrInvalidInput)
+	}
 	if opts.CleanupTimeout == 0 {
 		opts.CleanupTimeout = 10 * time.Second
 	}
 	result := Result{
-		ID: opts.ID, Variant: opts.Variant, SuiteRevision: suite.Revision, Repeats: 1,
-		Cases: plan, Samples: make([]SampleResult, len(cases)),
+		ID: opts.ID, Variant: opts.Variant, SuiteRevision: suite.Revision, Repeats: opts.Repeats,
+		Cases: plan, Samples: make([]SampleResult, opts.Repeats*len(cases)),
 	}
-	for i, c := range cases {
-		result.Samples[i] = SampleResult{Round: 1, CaseID: c.Task.ID, Status: NotStarted, Outcome: eval.CaseUnknown}
+	for i := range result.Samples {
+		result.Samples[i] = SampleResult{
+			Round: i/len(cases) + 1, CaseID: cases[i%len(cases)].Task.ID,
+			Status: NotStarted, Outcome: eval.CaseUnknown,
+		}
 	}
-	runs := make(map[string]bool, len(cases))
-	for i, c := range cases {
+	// Run IDs belong to the whole batch, including runs that produced no report.
+	runs := make(map[string]bool)
+	for i := range result.Samples {
 		if ctx.Err() != nil {
 			break
 		}
-		err = result.Samples[i].execute(ctx, opts, c, prepare, runs)
+		err = result.Samples[i].execute(ctx, opts, cases[i%len(cases)], prepare, runs)
 		if err != nil {
 			break
 		}
@@ -106,8 +123,11 @@ func freeze(suite Suite, opts Options, prepare Prepare) ([]Case, []eval.CaseSpec
 	if prepare == nil || opts.Timeout < 0 || opts.CleanupTimeout < 0 {
 		return nil, nil, fmt.Errorf("%w: expected a prepare function and nonnegative timeouts", eval.ErrInvalidInput)
 	}
-	if opts.Repeats < 0 || opts.Repeats > 1 || opts.Parallelism < 0 || opts.Parallelism > 1 {
-		return nil, nil, fmt.Errorf("%w: only one serial round is supported", eval.ErrInvalidInput)
+	if opts.Repeats < 0 {
+		return nil, nil, fmt.Errorf("%w: repeats must be nonnegative", eval.ErrInvalidInput)
+	}
+	if opts.Parallelism < 0 || opts.Parallelism > 1 {
+		return nil, nil, fmt.Errorf("%w: only serial execution is supported", eval.ErrInvalidInput)
 	}
 	cases := slices.Clone(suite.Cases)
 	plan := make([]eval.CaseSpec, len(cases))

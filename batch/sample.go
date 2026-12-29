@@ -96,6 +96,8 @@ func (s *SampleResult) execute(parent context.Context, opts Options, c Case, pre
 	}
 	s.RunID, s.StopReason = run.ID, run.StopReason
 	s.Input = &eval.Input{Case: c.Task, Trace: run.Clone()}
+	// The frozen case is reused across rounds, but each public input is mutable.
+	s.Input.Case.Metadata = maps.Clone(c.Task.Metadata)
 	if err := s.Input.Validate(); err != nil {
 		return s.invalid(stage, err)
 	}

@@ -32,14 +32,7 @@ func ExampleRun() {
 	suite := batch.Suite{Revision: "stock-v1", Cases: []batch.Case{item("tea", "7"), item("coffee", "4")}}
 	prepare := func(_ context.Context, s batch.Sample) (batch.Environment, error) {
 		return batch.Environment{Run: func(ctx context.Context) (trace.Run, error) {
-			r, err := agent.RunWith(ctx, s.Task.Input, reins.RunOptions{
-				Capture: func(_ context.Context, item reins.CaptureItem) trace.Content {
-					if item.Kind == reins.FinalOutput {
-						return trace.Content{State: trace.Complete, Text: item.Text}
-					}
-					return trace.Content{}
-				},
-			})
+			r, err := agent.RunWith(ctx, s.Task.Input, reins.RunOptions{Capture: captureOutput})
 			return r.Trace, err
 		}}, nil
 	}
@@ -59,4 +52,54 @@ func ExampleRun() {
 	// base/1 2
 	// tea completed pass
 	// coffee completed fail
+}
+
+func captureOutput(_ context.Context, item reins.CaptureItem) trace.Content {
+	if item.Kind == reins.FinalOutput {
+		return trace.Content{State: trace.Complete, Text: item.Text}
+	}
+	return trace.Content{}
+}
+
+func ExampleRun_repeats() {
+	suite := batch.Suite{Revision: "stock-v1", Cases: []batch.Case{{
+		Task:     eval.Case{ID: "sell", Input: "Sell one tea and report remaining stock."},
+		Checks:   []eval.Check{eval.OutputEquals("6")},
+		Required: []string{"output_equals"},
+	}}}
+	prepare := func(_ context.Context, s batch.Sample) (batch.Environment, error) {
+		// Keep mutable stock and the model that uses it local to each sample.
+		stock := 7
+		agent, err := reins.New(reins.Model{Name: "inventory", Generate: func(context.Context, reins.Request) (reins.Reply, error) {
+			stock--
+			return reins.Reply{Text: fmt.Sprint(stock), FinishReason: reins.FinishStop}, nil
+		}})
+		if err != nil {
+			return batch.Environment{}, err
+		}
+		return batch.Environment{Run: func(ctx context.Context) (trace.Run, error) {
+			r, err := agent.RunWith(ctx, s.Task.Input, reins.RunOptions{Capture: captureOutput})
+			return r.Trace, err
+		}}, nil
+	}
+	opts := batch.Options{ID: "base", Variant: "catalog-v1", Repeats: 3}
+	result, err := batch.Run(context.Background(), suite, opts, prepare)
+	if err != nil {
+		panic(err)
+	}
+	for round := 1; round <= result.Repeats; round++ {
+		experiment, err := result.Experiment(round)
+		if err != nil {
+			panic(err)
+		}
+		outcomes, err := experiment.Outcomes()
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(experiment.ID, outcomes["sell"])
+	}
+	// Output:
+	// base/1 pass
+	// base/2 pass
+	// base/3 pass
 }

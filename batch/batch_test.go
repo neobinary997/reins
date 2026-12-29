@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -37,7 +38,13 @@ func TestBatchValidatesBeforePrepare(t *testing.T) {
 		{"empty variant", func(_ *batch.Suite, o *batch.Options) { o.Variant = "" }},
 		{"negative timeout", func(_ *batch.Suite, o *batch.Options) { o.Timeout = -1 }},
 		{"negative cleanup", func(_ *batch.Suite, o *batch.Options) { o.CleanupTimeout = -1 }},
-		{"multiple rounds", func(_ *batch.Suite, o *batch.Options) { o.Repeats = 2 }},
+		{"negative repeats", func(_ *batch.Suite, o *batch.Options) { o.Repeats = -1 }},
+		{"sample count overflow", func(_ *batch.Suite, o *batch.Options) { o.Repeats = math.MaxInt/2 + 1 }},
+		{"sample storage overflow", func(s *batch.Suite, o *batch.Options) {
+			s.Cases = s.Cases[:1]
+			o.Repeats = math.MaxInt
+		}},
+		{"negative parallelism", func(_ *batch.Suite, o *batch.Options) { o.Parallelism = -1 }},
 		{"parallel", func(_ *batch.Suite, o *batch.Options) { o.Parallelism = 2 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

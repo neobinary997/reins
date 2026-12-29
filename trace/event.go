@@ -1,11 +1,6 @@
-package reins
+package trace
 
-import (
-	"context"
-	"time"
-
-	"github.com/neobinary997/reins/trace"
-)
+import "time"
 
 // EventKind identifies a lifecycle transition within a run.
 type EventKind string
@@ -33,18 +28,7 @@ type Event struct {
 	RecordID   string
 	Name       string
 	CallID     string
-	Status     trace.Status
+	Status     Status
 	ErrorKind  string
-	StopReason trace.StopReason
-}
-
-func (x *execution) emit(ctx context.Context, kind EventKind, stepID string, record trace.Record, name, callID string) {
-	if x.opts.Observe == nil {
-		return
-	}
-	x.opts.Observe(ctx, Event{
-		Kind: kind, At: time.Now(), RunID: x.result.Trace.ID, StepID: stepID,
-		RecordID: record.ID, Name: name, CallID: callID, Status: record.Status,
-		ErrorKind: record.ErrorKind, StopReason: x.result.Trace.StopReason,
-	})
+	StopReason StopReason
 }

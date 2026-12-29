@@ -1,4 +1,4 @@
-package reins_test
+package loop_test
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/neobinary997/reins"
 	"github.com/neobinary997/reins/eval"
+	"github.com/neobinary997/reins/internal/testutil"
 	"github.com/neobinary997/reins/trace"
 )
 
@@ -68,7 +69,7 @@ func TestVisibleRetry(t *testing.T) {
 		call.Attempts[1].Status != trace.Succeeded || call.Attempts[1].ID == first.ID {
 		t.Fatalf("lost retry: %+v", call)
 	}
-	assertPrivate(t, offline)
+	testutil.AssertPrivate(t, offline)
 	t.Run("offline evaluation", func(t *testing.T) {
 		in := eval.Input{Trace: offline, Case: eval.Case{ID: "retry"}}
 		retry := eval.Check{Name: "first retry", Evaluate: func(_ context.Context, input eval.Input) (eval.Verdict, error) {
@@ -108,5 +109,5 @@ func TestFailedAttemptUsage(t *testing.T) {
 	if !errors.Is(err, failure) || result.Trace.Summary().Attempts != 1 || result.Usage != (trace.Usage{InputTokens: 7, InputComplete: true}) {
 		t.Fatalf("lost partial usage: %+v, %v", result, err)
 	}
-	assertPrivate(t, result.Trace)
+	testutil.AssertPrivate(t, result.Trace)
 }

@@ -20,13 +20,16 @@
 
 | 位置 | 职责 | 模块内直接依赖 |
 | --- | --- | --- |
-| 根包 `reins` | Agent、工具执行、执行循环、会话 | `model`、`trace` |
+| 根包 `reins` | Agent 入口、工具注册、运行配置、会话 | `internal/loop`、`model`、`trace` |
+| `internal/loop` | 单次运行、历史校验、模型调用、工具调度、生成执行记录 | `model`、`trace` |
 | `model` | 模型请求、回复、消息、工具调用与请求尝试 | `trace` |
-| `trace` | 执行记录、快照和用量汇总 | 无 |
+| `trace` | 执行记录、事件与采集类型、快照和用量汇总 | 无 |
 | `eval` | 离线检查和外部证据 | `trace` |
 | `providers/openai` | [OpenAI Chat Completions 适配器](execution.md#openai-适配器) | `model` |
 
-根包通过类型别名保留 `reins.Model`、`reins.Request`、`reins.ToolCall` 等写法。适配器只需依赖 [`model`](../model/model.go)，无需引入执行循环。原有调用代码和 JSON 字段保持兼容。通过反射读取这些类型的定义包路径时，得到的是 `github.com/neobinary997/reins/model`。
+[`Agent`](../agent.go) 持有可复用的模型和工具定义。每次运行由它创建独立的 [`loop.Execution`](../internal/loop/run.go)，后者负责推进步骤、配对工具结果和记录停止原因。[`Session`](../session.go) 在执行循环之外串行接收请求、保存已提交的历史。业务代码只需使用根包的 `New`、`Run` 和 `NewSession`。
+
+根包通过类型别名保留 `reins.Model`、`reins.Request`、`reins.ToolCall` 和 `reins.Event` 等写法。原有调用代码和 JSON 字段保持兼容。使用反射或 `%T` 时，[模型协议类型](../model.go)的定义包变为 `model`，[事件与采集类型](../observe.go)的定义包变为 `trace`。
 
 新增厂商适配器放在 `providers/<name>` 下，返回 `model.Model`。具体应用的文件工具、测试命令和项目快照由示例应用管理，后续 Coding Agent 示例放在 `examples/` 下。
 

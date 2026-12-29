@@ -1,4 +1,4 @@
-package reins_test
+package loop_test
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/internal/testutil"
 	"github.com/neobinary997/reins/trace"
 )
 
@@ -36,5 +37,5 @@ func TestExternalEvidence(t *testing.T) {
 	if saved.ID != run.ID || saved.Metadata["case"] != "csv" || len(saved.Artifacts) != 1 || saved.Artifacts[0] != report || saved.Artifacts[0].RecordID != saved.Steps[0].ID {
 		t.Fatalf("lost evidence: %+v", saved)
 	}
-	assertPrivate(t, saved)
+	testutil.AssertPrivate(t, saved)
 }

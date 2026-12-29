@@ -1,4 +1,4 @@
-package reins_test
+package loop_test
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/internal/testutil"
 	"github.com/neobinary997/reins/trace"
 )
 
@@ -86,6 +87,6 @@ func TestConcurrentRunInstructions(t *testing.T) {
 		if len(result.Messages) != 4 || result.Output != "private "+result.Messages[0].Text {
 			t.Fatalf("mixed runs: %+v", result)
 		}
-		assertPrivate(t, result.Trace)
+		testutil.AssertPrivate(t, result.Trace)
 	}
 }

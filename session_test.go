@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/internal/testutil"
 	"github.com/neobinary997/reins/trace"
 )
 
@@ -39,7 +40,7 @@ func TestSessionHistory(t *testing.T) {
 	if err != nil || first.Trace.StopReason != trace.StepLimit || len(first.Messages) != 3 {
 		t.Fatalf("first: %+v, %v", first, err)
 	}
-	assertPrivate(t, first.Trace)
+	testutil.AssertPrivate(t, first.Trace)
 	first.Messages[1].Calls[0].Arguments[0] = 'X'
 	first.Messages[2].Result.Content = "changed"
 	snapshot := session.History()
@@ -56,7 +57,7 @@ func TestSessionHistory(t *testing.T) {
 		len(second.Trace.Steps) != 1 || second.Trace.Steps[0].Number != 1 || second.Trace.Summary().ToolCalls != 0 {
 		t.Fatalf("second: %+v, %v", second, err)
 	}
-	assertPrivate(t, second.Trace)
+	testutil.AssertPrivate(t, second.Trace)
 	turns := session.History()
 	if len(turns) != 2 || turns[0].RunID != first.Trace.ID || turns[1].RunID != second.Trace.ID ||
 		turns[0].Messages[2].Result.Content != "private answer" || string(turns[0].Messages[1].Calls[0].Arguments) != "{}" {

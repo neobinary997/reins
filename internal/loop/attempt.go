@@ -1,14 +1,15 @@
-package reins
+package loop
 
 import (
 	"context"
 	"errors"
 	"fmt"
 
+	"github.com/neobinary997/reins/model"
 	"github.com/neobinary997/reins/trace"
 )
 
-func recordAttempts(parent string, reports []Attempt) []trace.Attempt {
+func recordAttempts(parent string, reports []model.Attempt) []trace.Attempt {
 	var attempts []trace.Attempt
 	for i, report := range reports {
 		record := trace.Record{

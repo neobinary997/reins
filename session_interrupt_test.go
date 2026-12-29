@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/internal/testutil"
 	"github.com/neobinary997/reins/trace"
 )
 
@@ -91,7 +92,7 @@ func TestSessionInterruptedBatch(t *testing.T) {
 			if !errors.Is(err, wantErr) || len(first.Messages) != 5 || first.Trace.Summary().ToolsStarted != 1 {
 				t.Fatalf("bad interruption: %+v %v", first, err)
 			}
-			assertPrivate(t, first.Trace)
+			testutil.AssertPrivate(t, first.Trace)
 			next, err := s.Run(context.Background(), "status")
 			if err != nil || next.Output != wantOutput || len(next.Messages) != 2 || writes != 1 || len(s.History()) != 2 || next.Trace.Summary().ToolsStarted != 0 {
 				t.Fatalf("bad follow-up: %+v %v, writes %d", next, err, writes)

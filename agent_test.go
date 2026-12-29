@@ -2,12 +2,11 @@ package reins_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/internal/testutil"
 	"github.com/neobinary997/reins/trace"
 )
 
@@ -47,16 +46,8 @@ func TestDirectAnswer(t *testing.T) {
 				t.Fatalf("incomplete record: %+v", record)
 			}
 		}
-		assertPrivate(t, run)
+		testutil.AssertPrivate(t, run)
 		previous = run
-	}
-}
-
-func assertPrivate(t *testing.T, run trace.Run) {
-	t.Helper()
-	data, err := json.Marshal(run)
-	if err != nil || strings.Contains(string(data), "private") {
-		t.Fatalf("trace includes sensitive data or is unreadable: %s, %v", data, err)
 	}
 }
 
@@ -73,7 +64,7 @@ func TestModelFailure(t *testing.T) {
 		len(result.Trace.Steps) != 1 || result.Trace.Steps[0].ModelCall.Status != trace.Failed {
 		t.Fatalf("lost failure or partial result: %+v, %v", result, err)
 	}
-	assertPrivate(t, result.Trace)
+	testutil.AssertPrivate(t, result.Trace)
 }
 
 func TestCancellationDuringGenerate(t *testing.T) {

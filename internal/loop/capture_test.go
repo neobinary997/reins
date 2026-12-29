@@ -1,4 +1,4 @@
-package reins_test
+package loop_test
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/internal/testutil"
 	"github.com/neobinary997/reins/trace"
 )
 
@@ -30,7 +31,7 @@ func TestCapturePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertPrivate(t, result.Trace)
+	testutil.AssertPrivate(t, result.Trace)
 	step := result.Trace.Steps[0]
 	call := step.ToolCalls[0]
 	for _, item := range []trace.Content{result.Trace.Input, result.Trace.Output, step.ModelCall.Input, step.ModelCall.Reply, call.Arguments, call.Result, call.ErrorText} {
@@ -72,7 +73,7 @@ func TestCapturePolicy(t *testing.T) {
 		result.Output != "private output" || result.Trace.Output.State != trace.NotCaptured {
 		t.Fatalf("unexpected capture: %+v", result)
 	}
-	assertPrivate(t, result.Trace)
+	testutil.AssertPrivate(t, result.Trace)
 }
 
 func TestCapturePartialFailure(t *testing.T) {

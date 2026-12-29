@@ -1,4 +1,4 @@
-package reins_test
+package loop_test
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/internal/testutil"
 )
 
 func TestHistorySnapshot(t *testing.T) {
@@ -40,7 +41,7 @@ func TestHistorySnapshot(t *testing.T) {
 	if string(history[1].Calls[0].Arguments) != "{}" || history[2].Result.Content != "private b" {
 		t.Fatal("model changed caller history")
 	}
-	assertPrivate(t, result.Trace)
+	testutil.AssertPrivate(t, result.Trace)
 }
 
 func TestInvalidHistoryBeforeRun(t *testing.T) {

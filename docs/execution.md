@@ -58,7 +58,7 @@
 
 - `result.Trace.Summary()` 直接读取明细。模型重试增加 `Attempts`，不消耗额外 Step。`ToolCalls` 统计请求，`ToolsStarted` 统计实际启动数。运行耗时由起止时间计算。
 - `InputTokens` 和 `OutputTokens` 用指针区分未知与已知的零。汇总包含失败尝试的已知用量。分别检查 `result.Usage.InputComplete` 和 `OutputComplete`。缺失、负数或溢出都会令对应方向不完整，溢出时保留 int64 上限。
-- [重试测试](../attempt_test.go)将 4 步、5 次请求尝试、4 次工具调用的 Trace 写成 JSON 再读回，离线汇总无需调用模型或工具。
+- [重试测试](../internal/loop/attempt_test.go)将 4 步、5 次请求尝试、4 次工具调用的 Trace 写成 JSON 再读回，离线汇总无需调用模型或工具。
 
 ## 保存证据
 

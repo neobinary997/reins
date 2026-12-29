@@ -1,4 +1,4 @@
-package reins
+package loop
 
 import (
 	"context"
@@ -7,65 +7,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/neobinary997/reins/model"
 	"github.com/neobinary997/reins/trace"
 )
 
-// Tool pairs a model-visible definition with an application callback.
-// Execute validates the arguments against its own requirements. Its returned
-// content is visible to the model, including on failure. Raw errors are not.
-type Tool struct {
-	Definition ToolDefinition
-	Execute    func(context.Context, json.RawMessage) (string, error)
-}
-
-func (a *Agent) register(tool Tool) error {
-	def := tool.Definition
-	if def.Name == "" || tool.Execute == nil {
-		return fmt.Errorf("reins: tool name and Execute are required")
-	}
-	if _, exists := a.tools[def.Name]; exists {
-		return fmt.Errorf("reins: duplicate tool %q", def.Name)
-	}
-	if def.Parameters != nil && !json.Valid(def.Parameters) {
-		return fmt.Errorf("reins: invalid parameters JSON for tool %q", def.Name)
-	}
-	def.Parameters = slices.Clone(def.Parameters)
-	tool.Definition = def
-	a.definitions = append(a.definitions, def)
-	a.tools[def.Name] = tool
-	return nil
-}
-
-func cloneDefinitions(defs []ToolDefinition) []ToolDefinition {
-	out := slices.Clone(defs)
-	for i := range out {
-		out[i].Parameters = slices.Clone(out[i].Parameters)
-	}
-	return out
-}
-
-func cloneCalls(calls []ToolCall) []ToolCall {
-	out := slices.Clone(calls)
-	for i := range out {
-		out[i].Arguments = slices.Clone(out[i].Arguments)
-	}
-	return out
-}
-
-func cloneMessages(messages []Message) []Message {
-	out := slices.Clone(messages)
-	for i := range out {
-		out[i].Calls = cloneCalls(out[i].Calls)
-		if out[i].Result != nil {
-			result := *out[i].Result
-			out[i].Result = &result
-		}
-	}
-	return out
-}
-
 // Keep every accepted request paired, including the tail of an interrupted batch.
-func (x *execution) executeBatch(ctx context.Context, calls []ToolCall, step *trace.Step) (trace.StopReason, error) {
+func (x *Execution) executeBatch(ctx context.Context, calls []model.ToolCall, step *trace.Step) (trace.StopReason, error) {
 	var failure error
 	step.ToolCalls = make([]trace.ToolCall, len(calls))
 	for i, call := range calls {
@@ -75,12 +22,12 @@ func (x *execution) executeBatch(ctx context.Context, calls []ToolCall, step *tr
 		}
 		record := &step.ToolCalls[i]
 		record.ErrorText = trace.Content{State: trace.NotProduced}
-		record.Arguments = x.capture(ctx, record.ID, ToolArguments, []byte(call.Arguments))
-		x.emit(ctx, ToolRequested, step.ID, step.ToolCalls[i].Record, call.Name, call.ID)
+		record.Arguments = x.capture(ctx, record.ID, trace.ToolArguments, []byte(call.Arguments))
+		x.emit(ctx, trace.ToolRequested, step.ID, step.ToolCalls[i].Record, call.Name, call.ID)
 	}
 	for i, call := range calls {
 		record := &step.ToolCalls[i]
-		value := ToolResult{CallID: call.ID}
+		value := model.ToolResult{CallID: call.ID}
 		if failure != nil || ctx.Err() != nil {
 			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
 		} else {
@@ -99,10 +46,10 @@ func (x *execution) executeBatch(ctx context.Context, calls []ToolCall, step *tr
 		}
 		record.Result = trace.Content{State: trace.NotProduced}
 		if record.ResultSource == "tool" {
-			record.Result = x.capture(ctx, record.ID, ToolOutput, value.Content)
+			record.Result = x.capture(ctx, record.ID, trace.ToolOutput, value.Content)
 		}
-		x.result.Messages = append(x.result.Messages, Message{Role: RoleTool, Result: &value})
-		x.emit(ctx, ToolFinished, step.ID, record.Record, call.Name, call.ID)
+		x.Messages = append(x.Messages, model.Message{Role: model.RoleTool, Result: &value})
+		x.emit(ctx, trace.ToolFinished, step.ID, record.Record, call.Name, call.ID)
 	}
 	if ctx.Err() != nil {
 		return trace.ContextCanceled, cancellationError(ctx, failure)
@@ -113,8 +60,8 @@ func (x *execution) executeBatch(ctx context.Context, calls []ToolCall, step *tr
 	return trace.Completed, nil
 }
 
-func (x *execution) execute(ctx context.Context, call ToolCall, record *trace.ToolCall) (string, error) {
-	tool, found := x.agent.tools[call.Name]
+func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *trace.ToolCall) (string, error) {
+	tool, found := x.Tools[call.Name]
 	if !found {
 		record.Status, record.ErrorKind = trace.Failed, "unknown_tool"
 		return "", nil
@@ -123,11 +70,11 @@ func (x *execution) execute(ctx context.Context, call ToolCall, record *trace.To
 		record.Status, record.ErrorKind = trace.Failed, "invalid_arguments"
 		return "", nil
 	}
-	if x.opts.CheckTool != nil && ctx.Err() == nil {
+	if x.CheckTool != nil && ctx.Err() == nil {
 		snapshot := call
 		snapshot.Arguments = slices.Clone(call.Arguments)
-		allowed, err := x.opts.CheckTool(ctx, snapshot)
-		record.ErrorText = x.capture(ctx, record.ID, ErrorText, err)
+		allowed, err := x.CheckTool(ctx, snapshot)
+		record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, err)
 		switch {
 		case ctx.Err() != nil:
 			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
@@ -142,7 +89,7 @@ func (x *execution) execute(ctx context.Context, call ToolCall, record *trace.To
 	}
 	if ctx.Err() == nil {
 		record.Status = trace.Running
-		x.emit(ctx, ToolStarting, record.StepID, record.Record, call.Name, call.ID)
+		x.emit(ctx, trace.ToolStarting, record.StepID, record.Record, call.Name, call.ID)
 	}
 	if ctx.Err() != nil {
 		record.Status, record.ErrorKind = trace.Canceled, "not_executed"
@@ -150,7 +97,7 @@ func (x *execution) execute(ctx context.Context, call ToolCall, record *trace.To
 	}
 	record.StartedAt = time.Now()
 	record.ResultSource = "tool"
-	content, err := tool.Execute(ctx, slices.Clone(call.Arguments))
+	content, err := tool(ctx, slices.Clone(call.Arguments))
 	record.EndedAt = time.Now()
 	switch {
 	case err == nil:
@@ -161,7 +108,7 @@ func (x *execution) execute(ctx context.Context, call ToolCall, record *trace.To
 	default:
 		record.Status, record.ErrorKind = trace.Failed, "tool_error"
 	}
-	record.ErrorText = x.capture(ctx, record.ID, ErrorText, err)
+	record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, err)
 	if record.Status == trace.Canceled {
 		return "", err
 	}

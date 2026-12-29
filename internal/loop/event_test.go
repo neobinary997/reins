@@ -1,4 +1,4 @@
-package reins_test
+package loop_test
 
 import (
 	"context"

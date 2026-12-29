@@ -1,4 +1,4 @@
-package reins_test
+package loop_test
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/internal/testutil"
 	"github.com/neobinary997/reins/trace"
 )
 
@@ -72,7 +73,7 @@ func TestCheckTool(t *testing.T) {
 					t.Fatalf("unpaired result %+v", value)
 				}
 			}
-			assertPrivate(t, result.Trace)
+			testutil.AssertPrivate(t, result.Trace)
 			if mode == "reject" {
 				if err != nil || models != 2 || checks != 3 || executed != 2 || records[1].Status != trace.Rejected || result.Output != "done" {
 					t.Fatalf("rejection: %+v, %v", records, err)

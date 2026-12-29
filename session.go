@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"github.com/neobinary997/reins/internal/loop"
 )
 
 // Turn contains the new messages from one run, including an interrupted run.
@@ -40,7 +42,7 @@ func (s *Session) History() []Turn {
 	// Published entries are immutable. Copy the nested data outside the lock.
 	out := make([]Turn, len(turns))
 	for i, turn := range turns {
-		out[i] = Turn{RunID: turn.RunID, Messages: cloneMessages(turn.Messages)}
+		out[i] = Turn{RunID: turn.RunID, Messages: loop.CloneMessages(turn.Messages)}
 	}
 	return out
 }
@@ -77,7 +79,7 @@ func (s *Session) RunWith(ctx context.Context, input string, opts RunOptions) (R
 	}
 	result, err := s.agent.run(ctx, input, opts)
 	if result.Trace.ID != "" {
-		turn := Turn{RunID: result.Trace.ID, Messages: cloneMessages(result.Messages)}
+		turn := Turn{RunID: result.Trace.ID, Messages: loop.CloneMessages(result.Messages)}
 		s.mu.Lock()
 		s.turns = append(s.turns, turn)
 		s.mu.Unlock()

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/eval"
 	"github.com/neobinary997/reins/trace"
 )
 
@@ -68,6 +69,30 @@ func TestVisibleRetry(t *testing.T) {
 		t.Fatalf("lost retry: %+v", call)
 	}
 	assertPrivate(t, offline)
+	t.Run("offline evaluation", func(t *testing.T) {
+		in := eval.Input{Trace: offline, Case: eval.Case{ID: "retry"}}
+		retry := eval.Check{Name: "first retry", Evaluate: func(_ context.Context, input eval.Input) (eval.Verdict, error) {
+			attempts := input.Trace.Steps[0].ModelCall.Attempts
+			if len(attempts) < 2 {
+				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "missing request attempts"}, nil
+			}
+			if attempts[0].ErrorKind != "timeout" || attempts[1].Status != trace.Succeeded {
+				return eval.Verdict{Status: eval.Fail, Reason: "unexpected request outcomes"}, nil
+			}
+			return eval.Verdict{Status: eval.Pass, Reason: "timeout recovered after one retry"}, nil
+		}}
+		for range 2 {
+			report, err := eval.Evaluate(context.Background(), in, retry, eval.InputTokenLimit(40))
+			if err != nil || report.RunID != result.Trace.ID || report.Summary != sum || len(report.Errors) != 0 ||
+				len(report.Results) != 2 || report.Results[0].Status != eval.Pass || report.Results[1].Status != eval.InsufficientEvidence {
+				t.Fatalf("evaluation: %+v %v", report, err)
+			}
+		}
+		after, err := json.Marshal(offline)
+		if err != nil || string(after) != string(data) || models != 4 || tools != 4 {
+			t.Fatalf("evaluation changed the trace or replayed calls: models=%d tools=%d err=%v", models, tools, err)
+		}
+	})
 }
 
 func TestFailedAttemptUsage(t *testing.T) {

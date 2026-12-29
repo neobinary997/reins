@@ -1,6 +1,9 @@
 package trace
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // Summary describes the recorded work in a run. Duration is zero when the
 // run timestamps are missing or reversed.
@@ -16,7 +19,8 @@ type Summary struct {
 
 // Usage totals known tokens across visible attempts, including failed ones.
 // Each direction is complete only if every model call reports attempts and
-// every attempt reports a nonnegative count for that direction.
+// every attempt reports a nonnegative count for that direction. Overflow
+// saturates the affected total and marks that direction incomplete.
 type Usage struct {
 	InputTokens    int64
 	OutputTokens   int64
@@ -41,6 +45,9 @@ func (r Run) Summary() Summary {
 			}
 		}
 		call := step.ModelCall
+		if call.Status == Canceled && call.StartedAt.IsZero() && len(call.Attempts) == 0 {
+			continue
+		}
 		if call.Record == (Record{}) && call.StepID == "" && call.Model == "" &&
 			call.FinishReason == "" && len(call.Attempts) == 0 {
 			continue
@@ -52,17 +59,20 @@ func (r Run) Summary() Summary {
 			s.Usage.OutputComplete = false
 		}
 		for _, attempt := range call.Attempts {
-			if attempt.InputTokens == nil || *attempt.InputTokens < 0 {
-				s.Usage.InputComplete = false
-			} else {
-				s.Usage.InputTokens += *attempt.InputTokens
-			}
-			if attempt.OutputTokens == nil || *attempt.OutputTokens < 0 {
-				s.Usage.OutputComplete = false
-			} else {
-				s.Usage.OutputTokens += *attempt.OutputTokens
-			}
+			addTokens(&s.Usage.InputTokens, &s.Usage.InputComplete, attempt.InputTokens)
+			addTokens(&s.Usage.OutputTokens, &s.Usage.OutputComplete, attempt.OutputTokens)
 		}
 	}
 	return s
+}
+
+func addTokens(total *int64, complete *bool, count *int64) {
+	switch {
+	case count == nil || *count < 0:
+		*complete = false
+	case *count > math.MaxInt64-*total:
+		*total, *complete = math.MaxInt64, false
+	default:
+		*total += *count
+	}
 }

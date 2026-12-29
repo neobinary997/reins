@@ -2,6 +2,7 @@ package trace_test
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -61,6 +62,7 @@ func TestSummaryHistoricalV1(t *testing.T) {
 
 func TestSummaryUsage(t *testing.T) {
 	zero, negative, known := int64(0), int64(-1), int64(5)
+	max := int64(math.MaxInt64)
 	for _, tc := range []struct {
 		name     string
 		attempts []trace.Attempt
@@ -70,6 +72,7 @@ func TestSummaryUsage(t *testing.T) {
 		{"negative input", []trace.Attempt{{InputTokens: &negative, OutputTokens: &known}}, trace.Usage{OutputTokens: 5, OutputComplete: true}},
 		{"negative output", []trace.Attempt{{InputTokens: &known, OutputTokens: &negative}}, trace.Usage{InputTokens: 5, InputComplete: true}},
 		{"unknown input", []trace.Attempt{{OutputTokens: &zero}}, trace.Usage{OutputComplete: true}},
+		{"overflow", []trace.Attempt{{InputTokens: &max, OutputTokens: &zero}, {InputTokens: &known, OutputTokens: &known}}, trace.Usage{InputTokens: math.MaxInt64, OutputTokens: 5, OutputComplete: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := trace.Run{Steps: []trace.Step{{ModelCall: trace.ModelCall{Attempts: tc.attempts}}}}

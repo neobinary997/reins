@@ -70,7 +70,8 @@ func TestObserverCancelsBeforeModel(t *testing.T) {
 			cancel()
 		}
 	}})
-	if !errors.Is(err, context.Canceled) || !result.Trace.Steps[0].ModelCall.StartedAt.IsZero() || result.Trace.Summary().Attempts != 0 {
+	sum := result.Trace.Summary()
+	if !errors.Is(err, context.Canceled) || !result.Trace.Steps[0].ModelCall.StartedAt.IsZero() || sum.Attempts != 0 || sum.ModelCalls != 0 || !sum.Usage.InputComplete {
 		t.Fatalf("unexpected model dispatch: %+v, %v", result, err)
 	}
 }

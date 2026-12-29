@@ -80,6 +80,9 @@ type Result struct {
 	Messages []Message
 	Trace    trace.Run
 	Usage    trace.Usage
+	// Pause is non-nil only after durable suspension. Messages are returned
+	// once, on terminal completion or interruption of the run.
+	Pause *Pause `json:"-"`
 }
 
 // ErrInvalidResponse indicates that the model did not provide a usable reply.
@@ -95,8 +98,16 @@ type RunOptions struct {
 	// MaxSteps limits model decisions. Zero selects the default of 20.
 	MaxSteps int
 	// CheckTool receives an isolated request before execution. False denies
-	// the call. A non-nil error stops the run without executing the call.
+	// the call. Return ErrApprovalRequired to request human approval.
+	// Other errors stop the run without executing the call.
 	CheckTool func(context.Context, ToolCall) (bool, error)
+	// Checkpoints enables durable pauses. The store receives raw content.
+	Checkpoints CheckpointStore
+	// PauseAfterStep saves after a tool batch if another decision remains.
+	PauseAfterStep bool
+	// Revision binds checkpoints to an application-defined implementation
+	// or policy version, in addition to model name and tool definitions.
+	Revision string
 	// Observe receives events synchronously in run order, even during shutdown.
 	Observe func(context.Context, Event)
 	// OnTextDelta receives raw text synchronously, including text before tool
@@ -123,15 +134,19 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 
 // RunWith executes a task with per-run options. Exhausting the step budget is
 // a controlled stop, reported by Trace.StopReason rather than a Go error.
+// When Result.Pause is present, continue this run with Resume.
 func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Result, error) {
 	opts.History = loop.CloneMessages(opts.History)
 	if err := loop.ValidateHistory(opts.History); err != nil {
 		return Result{}, err
 	}
-	return a.run(ctx, input, opts)
+	return a.run(ctx, input, opts, nil)
 }
 
-func (a *Agent) run(ctx context.Context, input string, opts RunOptions) (Result, error) {
+func (a *Agent) run(ctx context.Context, input string, opts RunOptions, session *Session) (Result, error) {
+	if opts.PauseAfterStep && opts.Checkpoints == nil {
+		return Result{}, errors.New("reins: PauseAfterStep requires a checkpoint store")
+	}
 	if opts.MaxSteps < 0 {
 		return Result{}, errors.New("reins: MaxSteps must not be negative")
 	}
@@ -143,19 +158,42 @@ func (a *Agent) run(ctx context.Context, input string, opts RunOptions) (Result,
 		return Result{}, err
 	}
 	x := loop.Execution{
-		Model: a.model, Definitions: a.definitions, Tools: a.tools,
 		MaxSteps: opts.MaxSteps, History: opts.History, System: opts.System,
-		CheckTool: opts.CheckTool, Observe: opts.Observe, Capture: opts.Capture,
 		Trace: trace.Run{
 			Record:  trace.Record{ID: id, StartedAt: time.Now(), Status: trace.Running},
 			Version: 1, AgentID: a.id, Metadata: maps.Clone(opts.Metadata),
 		},
 	}
+	return a.drive(ctx, &x, opts, session, input, "")
+}
+
+func (a *Agent) drive(ctx context.Context, x *loop.Execution, opts RunOptions, session *Session, input string, decision Decision) (Result, error) {
+	x.Model, x.Definitions, x.Tools = a.model, a.definitions, a.tools
+	x.CheckTool, x.Observe, x.Capture = opts.CheckTool, opts.Observe, opts.Capture
+	x.PauseAfterStep = opts.PauseAfterStep
+	var pause *Pause
+	if opts.Checkpoints != nil {
+		x.Save = func(ctx context.Context) error {
+			var err error
+			pause, err = a.save(ctx, x, opts, session)
+			return err
+		}
+	}
 	if onText := opts.OnTextDelta; onText != nil {
+		id := x.Trace.ID
 		x.OnTextDelta = func(stepID, text string) {
 			onText(ctx, TextDelta{RunID: id, StepID: stepID, Text: text})
 		}
 	}
-	err = x.Run(ctx, input)
-	return Result{Output: x.Output, Messages: x.Messages, Trace: x.Trace, Usage: x.Trace.Summary().Usage}, err
+	var err error
+	if x.Trace.Status == trace.Paused {
+		err = x.Resume(ctx, decision == Approve)
+	} else {
+		err = x.Run(ctx, input)
+	}
+	result := Result{Output: x.Output, Trace: x.Trace, Usage: x.Trace.Summary().Usage, Pause: pause}
+	if pause == nil {
+		result.Messages = x.Messages
+	}
+	return result, err
 }

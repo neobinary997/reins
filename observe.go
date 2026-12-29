@@ -18,6 +18,8 @@ type (
 
 const (
 	RunStarted      = trace.RunStarted
+	RunPaused       = trace.RunPaused
+	RunResumed      = trace.RunResumed
 	RunFinished     = trace.RunFinished
 	StepStarted     = trace.StepStarted
 	StepFinished    = trace.StepFinished

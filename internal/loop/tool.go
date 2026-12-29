@@ -21,15 +21,27 @@ func (x *Execution) executeBatch(ctx context.Context, calls []model.ToolCall, st
 		}
 		record := &step.ToolCalls[i]
 		record.ErrorText = trace.Content{State: trace.NotProduced}
+		record.Result = trace.Content{State: trace.NotProduced}
 		record.Arguments = x.capture(ctx, record.ID, trace.ToolArguments, []byte(call.Arguments))
 		x.emit(ctx, trace.ToolRequested, step.ID, step.ToolCalls[i].Record, call.Name, call.ID)
 	}
+	return x.dispatch(ctx, calls, step, 0, nil)
+}
+
+func (x *Execution) dispatch(ctx context.Context, calls []model.ToolCall, step *trace.Step, start int, decision *bool) (trace.StopReason, error) {
 	// Once dispatch stops, callbacks cannot change why the remaining calls
 	// were skipped. Late cancellation is still visible in the returned error.
 	reason := trace.Completed
 	var failure error
-	for i, call := range calls {
+	for i := start; i < len(calls); i++ {
+		call := calls[i]
 		record := &step.ToolCalls[i]
+		if decision != nil {
+			record.Approval = "rejected"
+			if *decision {
+				record.Approval = "approved"
+			}
+		}
 		value := model.ToolResult{CallID: call.ID}
 		if reason == trace.Completed && ctx.Err() != nil {
 			reason = trace.ContextCanceled
@@ -37,14 +49,26 @@ func (x *Execution) executeBatch(ctx context.Context, calls []model.ToolCall, st
 		if reason != trace.Completed {
 			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
 		} else {
-			value.Content, failure = x.execute(ctx, call, record)
+			value.Content, failure = x.execute(ctx, call, record, decision)
 			switch {
+			case record.Status == trace.Pending && failure == ErrApprovalRequired:
+				record.Approval = "pending"
+				if failure = x.pause(ctx, step); failure == nil {
+					return trace.AwaitingApproval, nil
+				}
+				record.Approval = ""
+				reason, record.Status, record.ErrorKind = trace.CheckpointError, trace.Failed, "checkpoint_error"
+				if ctx.Err() != nil {
+					reason, record.Status, record.ErrorKind = trace.ContextCanceled, trace.Canceled, "not_executed"
+				}
+				record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, failure)
 			case record.Status == trace.Canceled:
 				reason = trace.ContextCanceled
 			case failure != nil:
 				reason = trace.CheckError
 			}
 		}
+		decision = nil // Never authorize the next request with this decision.
 		value.ErrorKind = record.ErrorKind
 		value.Source = record.ResultSource
 		if record.Status == trace.Canceled {
@@ -53,7 +77,6 @@ func (x *Execution) executeBatch(ctx context.Context, calls []model.ToolCall, st
 		if record.EndedAt.IsZero() {
 			record.EndedAt = time.Now()
 		}
-		record.Result = trace.Content{State: trace.NotProduced}
 		if record.ResultSource == "tool" {
 			record.Result = x.capture(ctx, record.ID, trace.ToolOutput, value.Content)
 		}
@@ -69,7 +92,7 @@ func (x *Execution) executeBatch(ctx context.Context, calls []model.ToolCall, st
 	return reason, failure
 }
 
-func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *trace.ToolCall) (string, error) {
+func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *trace.ToolCall, decision *bool) (string, error) {
 	tool, found := x.Tools[call.Name]
 	if !found {
 		record.Status, record.ErrorKind = trace.Failed, "unknown_tool"
@@ -79,6 +102,10 @@ func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *tr
 		record.Status, record.ErrorKind = trace.Failed, "invalid_arguments"
 		return "", nil
 	}
+	if decision != nil && !*decision {
+		record.Status, record.ErrorKind = trace.Rejected, "rejected"
+		return "", nil
+	}
 	if x.CheckTool != nil && ctx.Err() == nil {
 		snapshot := call
 		snapshot.Arguments = slices.Clone(call.Arguments)
@@ -86,6 +113,11 @@ func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *tr
 		switch {
 		case ctx.Err() != nil:
 			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
+		case err == ErrApprovalRequired && x.Save != nil:
+			// Even when approved, a new hard denial or check error wins.
+			if decision == nil {
+				return "", err
+			}
 		case err != nil:
 			record.Status, record.ErrorKind = trace.Failed, "check_error"
 		case !allowed:

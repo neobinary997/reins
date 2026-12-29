@@ -7,6 +7,8 @@ type EventKind string
 
 const (
 	RunStarted      EventKind = "run_started"
+	RunPaused       EventKind = "run_paused"
+	RunResumed      EventKind = "run_resumed"
 	RunFinished     EventKind = "run_finished"
 	StepStarted     EventKind = "step_started"
 	StepFinished    EventKind = "step_finished"

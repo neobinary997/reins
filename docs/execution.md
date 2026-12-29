@@ -43,7 +43,10 @@
 | `MaxSteps` | 零值使用 20，正整数指定上限，负值在启动前报错。最后一步先完成整批工具。若该步给出最终答复则正常结束，否则以 `trace.StepLimit` 停止且 Go 错误为 nil |
 | `System` | 每轮通过 `Request.System` 传给模型，不追加到历史 |
 | `History` | 直接调用 `agent.RunWith` 时传入以往的消息。使用 Session 时留空 |
-| `CheckTool` | 对已注册且参数为合法 JSON 的请求，按顺序传入独立副本。缺省放行。`false, nil` 拒绝该调用，模型可继续处理。`error` 非空时以 `trace.CheckError` 停止，未启动的后续请求补记未执行。工具负责校验参数语义 |
+| `CheckTool` | 对已注册且参数为合法 JSON 的请求，按顺序传入独立副本。缺省放行。`false, nil` 拒绝该调用，模型可继续处理。配置检查点后可直接返回 `reins.ErrApprovalRequired` 请求审批。其余错误以 `trace.CheckError` 停止。工具负责校验参数语义 |
+| `Checkpoints` | 可选的[检查点存储](checkpoints.md)，接收原始上下文，支持工具审批前暂停和跨进程恢复 |
+| `PauseAfterStep` | 配置存储后，可在本段执行完成工具批次且仍有下一步预算时暂停 |
+| `Revision` | 可选的应用版本标识，用于约束恢复时的实现、环境或策略版本 |
 | `Observe` | 同步接收只含执行事实的事件。回调会阻塞执行，应尽快返回 |
 | `OnTextDelta` | 同步接收每步的原始文本片段，默认关闭。仅供预览，可能包含敏感内容 |
 | `Capture` | 受信任的正文采集函数，默认关闭 |
@@ -73,6 +76,11 @@
 | `trace.ModelError` | 模型返回的错误 | `Generate` 调用失败 |
 | `trace.InvalidResponse` | `reins.ErrInvalidResponse` | 模型返回的回复未通过整批校验 |
 | `trace.CheckError` | 包含检查函数的错误 | `CheckTool` 出错，本次和后续工具都未启动 |
+| `trace.AwaitingApproval` | `nil` | 正等待人工审批，`result.Pause.Call` 为待审工具请求 |
+| `trace.StepPaused` | `nil` | 已保存完整工具步骤，`result.Pause.Call` 为空 |
+| `trace.CheckpointError` | 包含保存失败的错误 | 无法保存检查点，停止调度，保留已发生的结果 |
+
+遇到 `result.Pause != nil` 时，用[检查点 ID 继续本次运行](checkpoints.md#查看和恢复)。此时 `result.Messages` 为空，Session 不追加本轮消息。以下关于历史追加的说明适用于已结束的运行。
 
 通过 `context.Context` 取消运行或设置截止时间。已启动的操作需要协作退出。可用 `errors.Is` 检查原因。根据[中断规则](design.md#历史追加与中断)核对已发生的写入，结果未知时不要自动重放。
 
@@ -83,7 +91,7 @@
 用 `agent.NewSession()` 为每段独立对话创建一个 Session，调用 `session.Run` 或 `session.RunWith` 时只传新输入。每次 Run 都从第 1 步开始，预算、用量、系统指令和回调仅对本次运行有效。参见[可运行示例](../session_example_test.go)。
 
 - `session.History()` 返回按追加顺序排列的 `[]reins.Turn` 深拷贝。每个 Turn 的 `RunID` 等于对应的 `result.Trace.ID`，`Messages` 是该次运行新增的消息。Session 在内存中保留完整正文，不保存 Trace。应用负责会话生命周期、持久化与 Trace 保留策略。
-- 同一 Session 从读取历史到追加消息串行执行。等待期间取消会直接返回上下文错误，不创建 Run，也不产生事件或追加历史。不同 Session 可以并行。
+- 同一 Session 从读取历史到追加消息串行执行。等待期间取消会直接返回上下文错误，不创建 Run，也不产生事件或追加历史。已暂停的会话需先调用 `session.Resume`。不同 Session 可以并行。
 - 回调中可以读取已提交的历史。当前 Turn 在执行循环返回后一次性追加，因此 `RunFinished` 回调中还看不到本次追加。不要在回调内同步等待同一 Session 的下一次运行。
 
 如果应用**自行管理历史**，把以往消息传给 `agent.RunWith(ctx, input, reins.RunOptions{History: history})`。即使运行中断，也只需把 `result.Messages` 追加一次，其中已经包含本次用户输入。传入的工具请求与结果必须在同一批次按 ID 一一对应。缺失或重复配对、未知角色和同时指定托管会话与非空历史，都会在启动前返回可用 `errors.Is(err, reins.ErrInvalidHistory)` 判断的错误。

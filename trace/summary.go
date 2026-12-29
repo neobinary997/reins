@@ -114,6 +114,9 @@ func (step *Step) conflictsWithEnd(end StopReason) bool {
 	case CheckError:
 		// A check fails after a successful model call, but fails the step.
 		return step.Status == Succeeded || call.Status == Failed || call.FinishReason == "stop"
+	case AwaitingApproval, StepPaused, CheckpointError:
+		return len(step.ToolCalls) == 0 || call.Status == Failed || call.FinishReason == "stop" ||
+			(end == AwaitingApproval && step.Status != Paused)
 	}
 	return false
 }
@@ -123,7 +126,11 @@ func (reason StopReason) requiresModel() bool {
 }
 
 func (reason StopReason) requiresReply() bool {
-	return reason == Completed || reason == StepLimit || reason == CheckError
+	switch reason {
+	case Completed, StepLimit, CheckError, AwaitingApproval, StepPaused, CheckpointError:
+		return true
+	}
+	return false
 }
 
 // A partial Trace v1 may retain the evidence of a call but none of its attempts.

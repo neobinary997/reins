@@ -14,18 +14,22 @@ const (
 	Failed    Status = "failed"
 	Canceled  Status = "canceled"
 	Stopped   Status = "stopped"
+	Paused    Status = "paused"
 )
 
 // StopReason explains why execution stopped, independently of task success.
 type StopReason string
 
 const (
-	Completed       StopReason = "completed"
-	ModelError      StopReason = "model_error"
-	InvalidResponse StopReason = "invalid_response"
-	ContextCanceled StopReason = "context_canceled"
-	StepLimit       StopReason = "step_limit"
-	CheckError      StopReason = "check_error"
+	Completed        StopReason = "completed"
+	ModelError       StopReason = "model_error"
+	InvalidResponse  StopReason = "invalid_response"
+	ContextCanceled  StopReason = "context_canceled"
+	StepLimit        StopReason = "step_limit"
+	CheckError       StopReason = "check_error"
+	AwaitingApproval StopReason = "awaiting_approval"
+	StepPaused       StopReason = "step_paused"
+	CheckpointError  StopReason = "checkpoint_error"
 )
 
 // Record contains the common facts of an operation. ErrorKind never contains raw error text.
@@ -101,4 +105,6 @@ type ToolCall struct {
 	ResultSource string
 	Arguments    Content
 	Result       Content
+	// Approval records a human decision separately from the tool outcome.
+	Approval string `json:",omitempty"`
 }

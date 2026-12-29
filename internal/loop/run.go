@@ -15,6 +15,9 @@ import (
 // ErrInvalidResponse indicates that the model did not provide a usable reply.
 var ErrInvalidResponse = errors.New("reins: invalid model response")
 
+// ErrApprovalRequired asks the caller to persist a pending tool decision.
+var ErrApprovalRequired = errors.New("reins: tool requires approval")
+
 // Execute runs one registered tool.
 type Execute func(context.Context, json.RawMessage) (string, error)
 
@@ -33,6 +36,9 @@ type Execution struct {
 	OnTextDelta func(stepID, text string)
 	Capture     func(context.Context, trace.CaptureItem) trace.Content
 
+	Save           func(context.Context) error
+	PauseAfterStep bool
+
 	Trace    trace.Run
 	Messages []model.Message
 	Output   string
@@ -44,47 +50,124 @@ func (x *Execution) Run(ctx context.Context, input string) error {
 	x.Messages = []model.Message{{Role: model.RoleUser, Text: input}}
 	x.Trace.Input = x.capture(ctx, id, trace.TaskInput, input)
 	x.Trace.Output = trace.Content{State: trace.NotProduced}
+	x.Trace.ErrorText = trace.Content{State: trace.NotProduced}
 	x.emit(ctx, trace.RunStarted, "", x.Trace.Record, "", "")
-	for i := range x.MaxSteps {
-		number := i + 1
-		if err := ctx.Err(); err != nil {
-			return x.finish(ctx, trace.ContextCanceled, err)
-		}
-		messages := x.Messages
-		if len(x.History) > 0 {
-			messages = append(x.History, x.Messages...)
-		}
-		req := model.Request{Messages: messages, Tools: x.Definitions, System: x.System}
-		step := trace.Step{
-			Record: trace.Record{ID: fmt.Sprintf("%s/%d", id, number), StartedAt: time.Now(), Status: trace.Running},
-			RunID:  id, Number: number,
-		}
-		x.emit(ctx, trace.StepStarted, step.ID, step.Record, "", "")
-		reply, reason, err := x.generate(ctx, req, &step)
-		if err == nil {
-			calls := reply.Calls
-			x.Messages = append(x.Messages, model.Message{Role: model.RoleAssistant, Text: reply.Text, Calls: calls})
-			if len(calls) == 0 {
-				x.Output = reply.Text
-				x.Trace.Output = x.capture(ctx, id, trace.FinalOutput, reply.Text)
-				if ctx.Err() != nil {
-					reason, err = trace.ContextCanceled, ctx.Err()
-				}
-			} else {
-				reason, err = x.executeBatch(ctx, calls, &step)
+	return x.advance(ctx, nil, false)
+}
+
+// Resume continues a validated and exclusively claimed run. A pending batch
+// must still be paired if cancellation wins immediately after the claim.
+func (x *Execution) Resume(ctx context.Context, approve bool) error {
+	last := len(x.Trace.Steps) - 1
+	step := x.Trace.Steps[last]
+	x.Trace.Status = trace.Running
+	x.emit(ctx, trace.RunResumed, step.ID, x.Trace.Record, "", "")
+	reason := x.Trace.StopReason
+	x.Trace.StopReason = ""
+	if reason == trace.AwaitingApproval {
+		x.Trace.Steps = x.Trace.Steps[:last]
+		step.Status = trace.Running
+		return x.advance(ctx, &step, approve)
+	}
+	return x.advance(ctx, nil, false)
+}
+
+func (x *Execution) advance(ctx context.Context, pending *trace.Step, approve bool) error {
+	for len(x.Trace.Steps) < x.MaxSteps {
+		var step trace.Step
+		var reason trace.StopReason
+		var err error
+		if pending != nil {
+			step, pending = *pending, nil
+			start := 0
+			for step.ToolCalls[start].Status != trace.Pending {
+				start++
 			}
+			calls := x.Messages[len(x.Messages)-1-start].Calls
+			reason, err = x.dispatch(ctx, calls, &step, start, &approve)
+		} else {
+			if err := ctx.Err(); err != nil {
+				return x.finish(ctx, trace.ContextCanceled, err)
+			}
+			number := len(x.Trace.Steps) + 1
+			step = trace.Step{
+				Record: trace.Record{ID: fmt.Sprintf("%s/%d", x.Trace.ID, number), StartedAt: time.Now(), Status: trace.Running},
+				RunID:  x.Trace.ID, Number: number,
+			}
+			x.emit(ctx, trace.StepStarted, step.ID, step.Record, "", "")
+			reason, err = x.decide(ctx, &step)
+		}
+		if reason == trace.AwaitingApproval {
+			return nil
 		}
 		finishRecord(&step.Record, reason)
 		x.Trace.Steps = append(x.Trace.Steps, step)
 		x.emit(ctx, trace.StepFinished, step.ID, step.Record, "", "")
-		if err != nil || len(reply.Calls) == 0 {
+		if err != nil || len(step.ToolCalls) == 0 {
 			return x.finish(ctx, reason, err)
+		}
+		if x.PauseAfterStep && len(x.Trace.Steps) < x.MaxSteps {
+			if err := x.pause(ctx, nil); err != nil {
+				if ctx.Err() != nil {
+					return x.finish(ctx, trace.ContextCanceled, cancellationError(ctx, err))
+				}
+				return x.finish(ctx, trace.CheckpointError, err)
+			}
+			return nil
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return x.finish(ctx, trace.ContextCanceled, err)
 	}
 	return x.finish(ctx, trace.StepLimit, nil)
+}
+
+func (x *Execution) decide(ctx context.Context, step *trace.Step) (trace.StopReason, error) {
+	messages := x.Messages
+	if len(x.History) > 0 {
+		messages = append(x.History, x.Messages...)
+	}
+	req := model.Request{Messages: messages, Tools: x.Definitions, System: x.System}
+	reply, reason, err := x.generate(ctx, req, step)
+	if err != nil {
+		return reason, err
+	}
+	x.Messages = append(x.Messages, model.Message{Role: model.RoleAssistant, Text: reply.Text, Calls: reply.Calls})
+	if len(reply.Calls) > 0 {
+		return x.executeBatch(ctx, reply.Calls, step)
+	}
+	x.Output = reply.Text
+	x.Trace.Output = x.capture(ctx, x.Trace.ID, trace.FinalOutput, reply.Text)
+	if ctx.Err() != nil {
+		return trace.ContextCanceled, ctx.Err()
+	}
+	return trace.Completed, nil
+}
+
+// A save is the commit point. Only publish a pause after persistence succeeds.
+// On failure restore the in-flight records so the normal error path can pair them.
+func (x *Execution) pause(ctx context.Context, pending *trace.Step) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	x.Trace.Status, x.Trace.StopReason = trace.Paused, trace.StepPaused
+	if pending != nil {
+		pending.Status = trace.Paused
+		pending.ErrorText = trace.Content{State: trace.NotProduced}
+		x.Trace.StopReason = trace.AwaitingApproval
+		x.Trace.Steps = append(x.Trace.Steps, *pending)
+	}
+	if err := x.Save(ctx); err != nil {
+		if pending != nil {
+			x.Trace.Steps = x.Trace.Steps[:len(x.Trace.Steps)-1]
+			pending.Status = trace.Running
+		}
+		x.Trace.Status, x.Trace.StopReason = trace.Running, ""
+		return err
+	}
+	step := x.Trace.Steps[len(x.Trace.Steps)-1]
+	x.emit(ctx, trace.RunPaused, step.ID, x.Trace.Record, "", "")
+	return nil
 }
 
 func cancellationError(ctx context.Context, err error) error {

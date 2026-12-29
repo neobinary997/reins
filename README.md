@@ -168,6 +168,12 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 
 自行管理历史时，直接调用 `agent.RunWith`，通过 `RunOptions.History` 提供历史，每次只追加 `result.Messages`。中断后，已接收的工具请求仍与结果配对，续接时不会自动重放。详见[会话与历史快照](docs/execution.md#会话与历史快照)。
 
+### 等待人工审批与跨进程恢复
+
+在 `RunOptions.Checkpoints` 配置私有存储。工具需要人工审批时，`CheckTool` 返回 `false, reins.ErrApprovalRequired`。保存成功后，应用记下 `result.Pause.ID` 就可以退出。另一个进程用 `reins.InspectCheckpoint` 查看请求，再用 `agent.Resume` 或 `session.Resume` 批准或拒绝这一条。设置 `PauseAfterStep` 也可以在完成一批工具后主动暂停。
+
+检查点包含原始正文，同一个 ID 只能领取一次。仅支持从保存成功的暂停点继续。参见[使用方法与故障边界](docs/checkpoints.md)、[离线示例](checkpoint_example_test.go)和[跨进程竞争测试](checkpoint_process_test.go)。
+
 ### 离线评测一次运行
 
 用 `input := eval.Input{Trace: result.Trace}` 准备输入，调用 `eval.Evaluate(ctx, input, checks...)`。也可以从 JSON 读回已有记录，单独使用 `eval` 包。内置的 `eval.InputTokenLimit` 检查输入预算，`eval.OutputEquals` 比较完整保留的内嵌答复。应用可以编写 Go 函数检查外部报告。
@@ -259,7 +265,7 @@ bash scripts/check-offline.sh
 ### 03 · 接入真实应用与持续集成
 
 - [x] 支持[文本流式输出](#流式输出)，可按步骤显示模型回复并随时取消运行。
-- [ ] 支持长时间人工审批和跨进程恢复运行。
+- [x] 支持[长时间人工审批和跨进程恢复](docs/checkpoints.md)，可从工具审批点或完整步骤边界继续。
 - [x] 提供[离线 CI 回归检查](.github/workflows/offline.yml)，按应用指定的[必选检查](examples/coding/README.md#用退出码拦截回归)拦截回归和无法判定的结果。
 - [x] 用[图书查询](examples/streaming)验证非编程场景，沿用内核完成工具调用、流式展示和离线评测。
 

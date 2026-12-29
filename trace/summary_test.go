@@ -97,3 +97,32 @@ func TestSummaryWithoutModelCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestPausedUsageNeedsModelEvidence(t *testing.T) {
+	for _, reason := range []trace.StopReason{trace.AwaitingApproval, trace.StepPaused, trace.CheckpointError} {
+		n := int64(2)
+		run := trace.Run{Version: 1, StopReason: reason, Steps: []trace.Step{{
+			Record: trace.Record{Status: trace.Succeeded},
+			Number: 1, ModelCall: trace.ModelCall{FinishReason: "tool_calls", Attempts: []trace.Attempt{{
+				InputTokens: &n, OutputTokens: &n,
+			}}},
+			ToolCalls: []trace.ToolCall{{Record: trace.Record{Status: trace.Succeeded}}},
+		}}}
+		if reason == trace.AwaitingApproval {
+			run.Steps[0].Status = trace.Paused
+			run.Steps[0].ToolCalls[0].Status = trace.Pending
+			run.Steps[0].ToolCalls[0].Approval = "pending"
+		}
+		if got := run.Summary().Usage; !got.InputComplete || !got.OutputComplete || got.InputTokens != n {
+			t.Fatalf("%s: missing known usage %+v", reason, got)
+		}
+		run.Steps[0].ToolCalls = nil
+		if got := run.Summary().Usage; got.InputComplete || got.OutputComplete || got.InputTokens != n {
+			t.Fatalf("%s: missing tool batch was not detected: %+v", reason, got)
+		}
+		run.Steps = nil
+		if got := run.Summary().Usage; got.InputComplete || got.OutputComplete {
+			t.Fatalf("%s: missing step was not detected: %+v", reason, got)
+		}
+	}
+}

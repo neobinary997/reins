@@ -78,28 +78,28 @@ func (p project) test(ctx context.Context, acceptance bool) (string, error) {
 	if err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return "", fmt.Errorf("test command: %w: %.512s", err, out.String())
+			return "", fmt.Errorf("test command: %w: %.512s", err, out.buf.String())
 		}
 	}
 	if out.truncated {
 		return "", errors.New("test output exceeded limit")
 	}
-	return out.String(), err
+	return out.buf.String(), err
 }
 
 type limitedOutput struct {
-	bytes.Buffer
+	buf       bytes.Buffer
 	truncated bool
 }
 
 func (o *limitedOutput) Write(b []byte) (int, error) {
 	const limit = 128 << 10
 	n := len(b)
-	if n > limit-o.Len() {
-		b = b[:limit-o.Len()]
+	if n > limit-o.buf.Len() {
+		b = b[:limit-o.buf.Len()]
 		o.truncated = true
 	}
-	o.Buffer.Write(b)
+	o.buf.Write(b)
 	return n, nil
 }
 

@@ -85,7 +85,7 @@ go test -run '^ExampleEvaluate$' -count=1 -v ./eval
 go run ./examples/coding
 ```
 
-[示例应用](examples/coding/README.md)在两个独立的临时 Go 项目中修复同一个 CSV 缺陷。两次运行都能通过公开测试，第二次修复却破坏了空行处理。应用在运行结束后加入兼容性测试，分别得到 `pass` 和 `fail`。这个失败是刻意保留的对照。默认离线运行，无需密钥。
+[示例应用](examples/coding/README.md)在两个独立的临时 Go 项目中修复同一个 CSV 缺陷。两次运行都能通过公开测试，第二次修复却破坏了空行处理。应用在运行结束后加入兼容性测试，分别得到 `pass` 和 `fail`。这个失败是刻意保留的对照。默认离线运行，无需密钥。也可[用百炼上的 DeepSeek 实跑](examples/coding/README.md#用百炼上的-deepseek-实跑)。
 
 ## 在 Go 应用里使用 Reins（目标用法）
 

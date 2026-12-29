@@ -24,3 +24,17 @@ go run ./examples/coding -out "$(mktemp -d)"
 按命令打印的 Run ID 打开对应 JSON 文件。先看 `Report.Results` 与 `Report.Errors`，再看 `Input.Trace.Steps` 中各步的请求尝试和工具状态。第二次运行的第一次超时已恢复，实际失败原因可以从 `Input.Evidence` 的 TestCompatibility 输出和 `Source` 中缺少的空行分支确认。
 
 默认 Trace 不含模型输入，因此 `instruction` 检查给出 `insufficient_evidence`。指定 `-out` 后，归档还包含合成任务、最终示例源码与测试报告，分享前应检查其内容。
+
+## 用百炼上的 DeepSeek 实跑
+
+`-live` 显式启用一次计费运行。模型为 `deepseek-v4.1-flash-1214`，通过百炼北京地域的 [Chat Completions 接口](https://help.aliyun.com/zh/model-studio/deepseek-api)接入。准备该地域有权限的 `DASHSCOPE_API_KEY` 环境变量和本地 Docker 服务。默认的 `go test ./...` 和示例命令都不会请求模型。
+
+```sh
+docker pull golang:1.25-alpine
+REINS_TEST_DOCKER=1 go test -count=1 -run '^TestIsolatedFixture$' ./examples/coding
+go run ./examples/coding -live -out "$(mktemp -d)"
+```
+
+应用只向模型提供合成任务、工具说明和示例项目的工具结果。模型只能查询两个 Go 文件、替换 `parser.go` 和执行固定测试命令。模型生成的代码和独立测试都在无网络、非 root、限制资源的临时容器中运行。容器只读挂载项目，写入临时文件系统，不传入模型密钥。容器启动失败时不会改用宿主机执行模型代码。
+
+一次运行最多 8 步，整个命令有 5 分钟的上下文期限。实际步骤和用量取决于模型。运行正常结束且两项独立测试均通过时命令成功退出。单次通过只表明该模型在这次任务中生成了符合两项断言的修复。

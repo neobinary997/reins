@@ -107,3 +107,10 @@ func TestFileBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveRequiresKey(t *testing.T) {
+	t.Setenv("DASHSCOPE_API_KEY", "")
+	if err := deepSeek(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "DASHSCOPE_API_KEY") {
+		t.Fatalf("expected a missing credential error before execution, got %v", err)
+	}
+}

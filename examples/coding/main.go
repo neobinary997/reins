@@ -12,18 +12,46 @@ import (
 
 	"github.com/neobinary997/reins"
 	"github.com/neobinary997/reins/eval"
+	"github.com/neobinary997/reins/providers/openai"
 	"github.com/neobinary997/reins/trace"
 )
 
 func main() {
 	out := flag.String("out", "", "directory for JSON archives (includes source and test evidence)")
+	live := flag.Bool("live", false, "run DeepSeek via Bailian (billable, requires Docker and DASHSCOPE_API_KEY)")
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if err := demo(ctx, *out); err != nil {
+	var err error
+	if *live {
+		err = deepSeek(ctx, *out)
+	} else {
+		err = demo(ctx, *out)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func deepSeek(ctx context.Context, out string) error {
+	key := os.Getenv("DASHSCOPE_API_KEY")
+	// Keep credentials out of child processes, including the Docker CLI.
+	if err := os.Unsetenv("DASHSCOPE_API_KEY"); err != nil {
+		return err
+	}
+	if key == "" {
+		return errors.New("live mode requires DASHSCOPE_API_KEY")
+	}
+	m, err := openai.New(openai.Config{
+		BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+		Model:   "deepseek-v4.1-flash-1214",
+		APIKey:  key,
+	})
+	if err != nil {
+		return err
+	}
+	return execute(ctx, out, m, true, eval.Pass)
 }
 
 func demo(ctx context.Context, out string) error {

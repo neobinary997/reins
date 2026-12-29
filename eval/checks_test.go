@@ -1,0 +1,72 @@
+package eval_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/neobinary997/reins/eval"
+	"github.com/neobinary997/reins/trace"
+)
+
+func TestOutputEquals(t *testing.T) {
+	for _, tc := range []struct {
+		output trace.Content
+		want   string
+		status eval.Status
+	}{
+		{trace.Content{State: trace.Complete}, "", eval.Pass},
+		{trace.Content{State: trace.Complete, Text: "private actual"}, "private expected", eval.Fail},
+		{trace.Content{State: trace.Redacted, Text: "filtered"}, "filtered", eval.InsufficientEvidence},
+		{trace.Content{State: trace.NotCaptured}, "", eval.InsufficientEvidence},
+		{trace.Content{State: trace.Complete, Ref: "private ref"}, "", eval.InsufficientEvidence},
+	} {
+		in := savedInput()
+		in.Trace.Output = tc.output
+		report, err := eval.Evaluate(context.Background(), in, eval.OutputEquals(tc.want))
+		if err != nil || len(report.Results) != 1 || report.Results[0].Status != tc.status || strings.Contains(report.Results[0].Reason, "private") {
+			t.Fatalf("output verdict: %+v %v", report, err)
+		}
+	}
+}
+
+func TestInputTokenLimit(t *testing.T) {
+	for _, tc := range []struct {
+		limit   int64
+		missing bool
+		status  eval.Status
+	}{
+		{12, false, eval.Pass}, {11, false, eval.Fail}, {12, true, eval.InsufficientEvidence}, {11, true, eval.Fail},
+	} {
+		in := savedInput()
+		call := &in.Trace.Steps[0].ModelCall
+		if tc.missing {
+			call.Attempts = append(call.Attempts, trace.Attempt{})
+		}
+		report, err := eval.Evaluate(context.Background(), in, eval.InputTokenLimit(tc.limit))
+		if err != nil || len(report.Results) != 1 || report.Results[0].Status != tc.status {
+			t.Fatalf("budget verdict: %+v %v", report, err)
+		}
+	}
+	report, err := eval.Evaluate(context.Background(), savedInput(), eval.InputTokenLimit(-1))
+	if err != nil || len(report.Errors) != 1 || len(report.Results) != 0 {
+		t.Fatalf("invalid budget: %+v %v", report, err)
+	}
+}
+
+func TestHistoricalTrace(t *testing.T) {
+	var run trace.Run
+	if err := json.Unmarshal([]byte(`{"Version":1,"ID":"old","StopReason":"completed","Steps":[{"ModelCall":{"ID":"model","Status":"succeeded"}}]}`), &run); err != nil {
+		t.Fatal(err)
+	}
+	report, err := eval.Evaluate(context.Background(), eval.Input{Trace: run}, eval.OutputEquals(""), eval.InputTokenLimit(0))
+	if err != nil || len(report.Results) != 2 || report.Summary.ModelCalls != 1 || report.Summary.Attempts != 0 {
+		t.Fatalf("old trace: %+v %v", report, err)
+	}
+	for _, result := range report.Results {
+		if result.Status != eval.InsufficientEvidence {
+			t.Fatalf("invented evidence: %+v", result)
+		}
+	}
+}

@@ -7,8 +7,14 @@
 - 新增公开能力时，先从包外写出最短的调用路径。用带 `Output` 的 Go 示例固定默认用法，用测试覆盖失败和中断。新增可选策略时保留原来的示例一起跑，确认旧调用方仍能按原方式使用。参见 [Run](../example_test.go) 和 [RunWith](../run_example_test.go)。
 - 跨包改动先找出数据的生产者、持有者和消费者。例如给 Trace 增加指针或切片时，连同 [Clone](../trace/clone.go)、[汇总](../trace/summary.go)和[旧记录评测](../eval/checks_test.go)一起检查，明确字段缺失时哪些判断仍然成立。
 - Go 模块路径为 `github.com/neobinary997/reins`。按[包与目录](design.md#包与目录)选择代码归属。执行行为测试放在 `internal/loop`，通过根包的公开 API 验证。会话测试与公开示例保留在根包。
-- `go test ./...` 包含[包依赖检查](../architecture_test.go)。它用 `go list` 核对设计表中各 SDK 包在当前构建环境的模块内直接依赖，排除测试导入和示例应用。新增 SDK 包或调整允许的依赖方向时，同步更新设计表和检查。单独验证可运行 `go test -count=1 -run '^TestSDKDirectDependencies$' .`。使用构建覆盖层时，通过 `GOFLAGS=-overlay=绝对路径` 让测试和子进程读取相同的文件。
+- `go test ./...` 包含[包依赖检查](../architecture_test.go)。它核对设计表中各 SDK 包的模块内直接依赖，排除测试导入和示例应用。新增 SDK 包或调整依赖方向时，同步更新设计表、允许列表和[测试嵌入的源码范围](../architecture_go124_test.go)。
 - 可能阻塞的操作显式传递 `context.Context`。保留可用 `errors.Is` 或 `errors.As` 判断的错误原因。运行已开始时，即使出错也要交还已有结果和 Trace。
+
+### 验证包依赖
+
+单独运行 `go test -run '^TestSDKDirectDependencies$' .`。Go 1.24 及以上按测试二进制记录的构建标签、竞态检测和 CGO 配置选择源码。测试构建会嵌入 SDK 的 Go 文件，原路径上的覆盖内容更新也会改变测试缓存键。可直接传入 `-tags`、`-race` 和 `-overlay`。[回归测试](../architecture_regression_test.go)在临时模块中验证这些条件下的违规导入。
+
+Go 1.22 和 1.23 的测试二进制缺少构建参数，[兼容实现](../architecture_legacy_test.go)默认检查磁盘上所有构建变体。使用覆盖层时，由 `go list` 按 `GOFLAGS` 选择文件。把覆盖层和需要的构建选项一起放入 `GOFLAGS`，加上 `-count=1`，避免沿用模块外替换文件变更前的测试结果。例如 `GOFLAGS="-overlay=/tmp/overlay.json -tags=custom" go test -count=1 -run '^TestSDKDirectDependencies$' .`。
 
 ## 执行行为测试
 

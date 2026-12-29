@@ -111,3 +111,30 @@ func TestFailedAttemptUsage(t *testing.T) {
 	}
 	testutil.AssertPrivate(t, result.Trace)
 }
+
+func TestAttemptErrorSnapshot(t *testing.T) {
+	n := int64(7)
+	reports := []reins.Attempt{{Err: context.DeadlineExceeded, InputTokens: &n}, {}}
+	agent, err := reins.New(reins.Model{Name: "test", Generate: func(context.Context, reins.Request) (reins.Reply, error) {
+		return reins.Reply{Attempts: reports, FinishReason: reins.FinishStop, Text: "ok"}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := agent.RunWith(context.Background(), "input", reins.RunOptions{Capture: func(_ context.Context, item reins.CaptureItem) trace.Content {
+		if item.Kind == reins.ModelInput {
+			n = 99
+			reports[0].Err = nil
+			reports[1].Err = errors.New("unrelated")
+		}
+		return trace.Content{State: trace.Complete, Text: item.Text}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := result.Trace.Steps[0].ModelCall.Attempts
+	if len(a) != 2 || a[0].ErrorKind != "timeout" || a[0].ErrorText != (trace.Content{State: trace.Complete, Text: context.DeadlineExceeded.Error()}) ||
+		a[0].InputTokens == nil || *a[0].InputTokens != 7 || a[1].Status != trace.Succeeded || a[1].ErrorText != (trace.Content{State: trace.NotProduced}) {
+		t.Fatalf("inconsistent attempts: %+v", a)
+	}
+}

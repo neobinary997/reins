@@ -29,8 +29,21 @@ func (x *Execution) generate(ctx context.Context, req model.Request, step *trace
 	reply, err := x.Model.Generate(ctx, snapshot)
 	// Take ownership before capture or event callbacks can reuse adapter buffers.
 	reply.Calls = cloneCalls(reply.Calls)
-	modelErr := err
-	call.Attempts = recordAttempts(call.ID, reply.Attempts)
+	var failures []error
+	call.Attempts, failures = recordAttempts(call.ID, reply.Attempts)
+	var modelErr any = err
+	if err != nil && x.Capture != nil {
+		modelErr = err.Error()
+	}
+	var attemptErrors []string
+	if failures != nil && x.Capture != nil {
+		attemptErrors = make([]string, len(failures))
+		for i, failure := range failures {
+			if failure != nil {
+				attemptErrors[i] = failure.Error()
+			}
+		}
+	}
 	switch reply.FinishReason {
 	case model.FinishStop, model.FinishToolCalls, model.FinishLength:
 		call.FinishReason = reply.FinishReason
@@ -53,9 +66,11 @@ func (x *Execution) generate(ctx context.Context, req model.Request, step *trace
 		call.Reply = x.capture(ctx, call.ID, trace.ModelReply, reply)
 	}
 	call.ErrorText = x.capture(ctx, call.ID, trace.ErrorText, modelErr)
-	for i, report := range reply.Attempts {
+	for i, text := range attemptErrors {
 		attempt := &call.Attempts[i]
-		attempt.ErrorText = x.capture(ctx, attempt.ID, trace.ErrorText, report.Err)
+		if attempt.ErrorKind != "" {
+			attempt.ErrorText = x.capture(ctx, attempt.ID, trace.ErrorText, text)
+		}
 	}
 	step.ModelCall = call
 	for _, attempt := range call.Attempts {

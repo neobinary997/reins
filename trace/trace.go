@@ -47,6 +47,16 @@ type Run struct {
 	Steps      []Step
 	Input      Content
 	Output     Content
+	Metadata   map[string]string `json:",omitempty"`
+	Artifacts  []Artifact        `json:",omitempty"`
+}
+
+// Artifact links external evidence to its enclosing run. RecordID optionally
+// identifies a specific step or call. Readers need not resolve Ref.
+type Artifact struct {
+	Name     string
+	Ref      string
+	RecordID string `json:",omitempty"`
 }
 
 // Step groups one model decision and the work it requests.

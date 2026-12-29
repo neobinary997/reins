@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/neobinary997/reins/trace"
@@ -23,6 +24,8 @@ type RunOptions struct {
 	// Capture is trusted with raw content. Return a zero Content to omit an
 	// item. By default no raw content is collected.
 	Capture func(context.Context, CaptureItem) trace.Content
+	// Metadata is copied verbatim into the run. Use only non-sensitive labels.
+	Metadata map[string]string
 }
 
 type execution struct {
@@ -56,6 +59,7 @@ func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Res
 		Trace: trace.Run{
 			Record:  trace.Record{ID: id, StartedAt: time.Now(), Status: trace.Running},
 			Version: 1, AgentID: a.id,
+			Metadata: maps.Clone(opts.Metadata),
 		},
 	}
 	result := &x.result

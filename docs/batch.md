@@ -152,11 +152,33 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 
 例如第二轮 CSV 验收完成后清理失败，第一轮仍有两份报告，第二轮有一份，第三轮只保留计划。取消时同样可以导出未启动轮次的计划。越界轮次和无效计划返回包装了 `eval.ErrInvalidInput` 的错误。若出现跨轮 Run ID 重复或证据归属冲突，整批拒绝导出，各样本已有的判定仍保留在 `Samples` 中。见[重复运行测试](../batch/repeats_test.go)。
 
-用 `experiment.Outcomes()` 查看本版每个用例的结论，用 `eval.Compare(base, candidate)` 比较两版。序列化 `Result` 只会得到包含计划、标识、状态、结论和出错阶段的索引，读回索引无法恢复实验。需要离线比较时另存实验，需要重新评测时另存 `Input`。应用负责保护原始证据和检查理由。
+用 `experiment.Outcomes()` 查看本轮每个用例的结论，用 `eval.Compare(base, candidate)` 比较两版的单轮实验。需要重新评测时另存 `Input`。
+
+### 多轮归档
+
+直接序列化 `Result` 只保存包含计划、标识、状态、结论和出错阶段的索引，读回索引无法恢复实验。要跨进程比较整批结果，请显式调用 [`result.Archive()`](../batch/archive.go)，用应用自己的存储保存。归档保留每个计划位置、运行 ID、停止原因、错误阶段和已有报告。报告可能包含敏感的检查理由。归档省略 Trace、原始输入、外部证据和错误原文。
+
+以下片段放在返回 `(batch.Result, error)` 的函数中，演示 JSON 往返。
+
+```go
+archive, err := result.Archive()
+if err != nil {
+	return batch.Result{}, err
+}
+data, err := json.Marshal(archive)
+if err != nil {
+	return batch.Result{}, err
+}
+var saved batch.Archive
+if err := json.Unmarshal(data, &saved); err != nil {
+	return batch.Result{}, err
+}
+return saved.Restore()
+```
+
+`Restore` 按轮次和用例 ID 恢复顺序，校验计划、状态、报告归属和批内 Run ID 唯一性，按必选检查重新汇总已有报告。即使某个样本没有报告，也必须保留计划位置和已产生的 Run ID。缺项、重复、越界或归属冲突会返回包装了 `eval.ErrInvalidInput` 的错误。JSON 中标记为完整的 Token 用量必须有对应数字，显式的 0 有效，缺失或 `null` 会在解码时被拒绝。恢复过程不会调用检查、模型或工具。见[归档测试](../batch/archive_test.go)。
 
 ## 后续设计（尚未实现）
-
-多轮归档需核对各轮每例到 Run ID 的映射，包含有 Trace 却无报告的样本。
 
 先按用例报告通过、失败、未知和计划次数。单个版本的观测通过率为 `通过 / (通过 + 失败)`，分母为零时留空。始终同时显示覆盖数。例如三次计划中两次通过、一次准备失败，应显示“通过 2/2，覆盖 2/3，准备失败 1 次”。
 

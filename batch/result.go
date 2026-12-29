@@ -19,11 +19,12 @@ type Result struct {
 	Repeats       int
 	Cases         []eval.CaseSpec
 	Samples       []SampleResult
-	experiments   []eval.Experiment
+	archive       *Archive
 }
 
 // SampleResult separates execution status from the required checks' outcome.
-// Input is available once a run has started. Report may be partial on cancellation.
+// Live runs retain Input once started. Restored results omit Input and raw
+// errors. Report may be partial on cancellation.
 type SampleResult struct {
 	Round       int
 	CaseID      string
@@ -70,12 +71,11 @@ type StageError struct {
 // full plan and only the reports obtained in that round. Invalid batches and
 // out-of-range rounds return an error wrapping eval.ErrInvalidInput.
 func (r Result) Experiment(round int) (eval.Experiment, error) {
-	if round < 1 || round > len(r.experiments) {
+	if r.archive == nil || round < 1 || round > r.archive.Repeats {
 		return eval.Experiment{}, fmt.Errorf("%w: no valid experiment for round %d", eval.ErrInvalidInput, round)
 	}
-	e := r.experiments[round-1]
+	e := r.archive.experiment(round)
 	e.Cases = cloneCases(e.Cases)
-	e.Reports = slices.Clone(e.Reports)
 	for i := range e.Reports {
 		e.Reports[i] = cloneReport(e.Reports[i])
 	}
@@ -83,25 +83,27 @@ func (r Result) Experiment(round int) (eval.Experiment, error) {
 }
 
 func (r *Result) finish() error {
-	// All rounds share one private, immutable plan. Reports belong to one round.
-	plan := cloneCases(r.Cases)
-	rounds := make([]eval.Experiment, r.Repeats)
+	// Keep a private snapshot, independent of the caller's mutable samples.
+	a := Archive{
+		ID: r.ID, Variant: r.Variant, SuiteRevision: r.SuiteRevision, Repeats: r.Repeats,
+		Cases: cloneCases(r.Cases), Samples: make([]ArchivedSample, len(r.Samples)),
+	}
 	valid := true
-	for i := range rounds {
-		e := eval.Experiment{
-			ID: fmt.Sprintf("%s/%d", r.ID, i+1), Variant: r.Variant,
-			SuiteRevision: r.SuiteRevision, Cases: plan,
+	for i, s := range r.Samples {
+		if s.invalidData {
+			valid = false
 		}
-		samples := r.Samples[i*len(plan) : (i+1)*len(plan)]
-		for _, s := range samples {
-			if s.invalidData {
-				valid = false
-			}
-			if s.Report != nil {
-				e.Reports = append(e.Reports, cloneReport(*s.Report))
-			}
+		item := ArchivedSample{
+			Round: s.Round, CaseID: s.CaseID, Status: s.Status,
+			RunID: s.RunID, StopReason: s.StopReason, Report: copyReport(s.Report),
 		}
-		rounds[i] = e
+		for _, failure := range s.Errors {
+			item.Stages = append(item.Stages, failure.Stage)
+		}
+		a.Samples[i] = item
+	}
+	for round := 1; round <= a.Repeats; round++ {
+		e := a.experiment(round)
 		if len(e.Reports) == 0 {
 			continue // All outcomes are already unknown.
 		}
@@ -109,13 +111,13 @@ func (r *Result) finish() error {
 		if err != nil {
 			return err
 		}
-		for j := range samples {
-			samples[j].Outcome = outcomes[samples[j].CaseID]
+		for i, item := range a.round(round) {
+			r.Samples[(round-1)*len(a.Cases)+i].Outcome = outcomes[item.CaseID]
 		}
 	}
 	// A later conflict blocks export but does not erase earlier verdicts.
 	if valid {
-		r.experiments = rounds
+		r.archive = &a
 	}
 	return nil
 }

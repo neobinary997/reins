@@ -46,7 +46,7 @@ func (x *execution) capture(ctx context.Context, id string, kind ContentKind, va
 	case error:
 		text = v.Error()
 	default:
-		data, err := json.Marshal(v)
+		data, err := marshalSnapshot(v)
 		if err != nil {
 			return skipped
 		}
@@ -60,4 +60,50 @@ func (x *execution) capture(ctx context.Context, id string, kind ContentKind, va
 		out.Text = ""
 	}
 	return out
+}
+
+// Capture malformed arguments as bytes, without changing the conversation or
+// allowing a single invalid RawMessage to suppress the rest of the evidence.
+func marshalSnapshot(value any) ([]byte, error) {
+	type call struct {
+		ToolCall
+		InvalidArguments *[]byte `json:",omitempty"`
+	}
+	calls := func(src []ToolCall) []call {
+		if src == nil {
+			return nil
+		}
+		out := make([]call, len(src))
+		for i, original := range src {
+			out[i].ToolCall = original
+			if original.Arguments != nil && !json.Valid(original.Arguments) {
+				raw := []byte(original.Arguments)
+				out[i].InvalidArguments = &raw
+				out[i].Arguments = nil
+			}
+		}
+		return out
+	}
+	switch v := value.(type) {
+	case Reply:
+		return json.Marshal(struct {
+			Reply
+			Calls []call
+		}{v, calls(v.Calls)})
+	case Request:
+		type message struct {
+			Message
+			Calls []call
+		}
+		messages := make([]message, len(v.Messages))
+		for i, m := range v.Messages {
+			messages[i] = message{m, calls(m.Calls)}
+		}
+		return json.Marshal(struct {
+			Request
+			Messages []message
+		}{v, messages})
+	default:
+		return json.Marshal(value)
+	}
 }

@@ -92,3 +92,42 @@ func TestCapturePartialFailure(t *testing.T) {
 		t.Fatalf("wrong failure capture: %+v", result.Trace)
 	}
 }
+
+func TestCaptureMalformedArguments(t *testing.T) {
+	bad := json.RawMessage("{")
+	model := reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+		if len(req.Messages) == 1 {
+			return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{{ID: "1", Name: "read", Arguments: bad}}}, nil
+		}
+		if string(req.Messages[1].Calls[0].Arguments) != "{" || req.Messages[2].Result.ErrorKind != "invalid_arguments" {
+			t.Fatal("changed the live conversation")
+		}
+		return reins.Reply{FinishReason: reins.FinishStop, Text: "done"}, nil
+	}}
+	agent, err := reins.New(model, reins.Tool{Definition: reins.ToolDefinition{Name: "read"}, Execute: func(context.Context, json.RawMessage) (string, error) {
+		t.Fatal("executed invalid arguments")
+		return "", nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := agent.RunWith(context.Background(), "input", reins.RunOptions{Capture: func(_ context.Context, item reins.CaptureItem) trace.Content {
+		return trace.Content{State: trace.Complete, Text: item.Text}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := result.Trace.Steps
+	type call struct{ InvalidArguments []byte }
+	var reply struct{ Calls []call }
+	var request struct{ Messages []struct{ Calls []call } }
+	if err := json.Unmarshal([]byte(steps[0].ModelCall.Reply.Text), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(steps[1].ModelCall.Input.Text), &request); err != nil {
+		t.Fatal(err)
+	}
+	if string(reply.Calls[0].InvalidArguments) != "{" || string(request.Messages[1].Calls[0].InvalidArguments) != "{" {
+		t.Fatal("missing original argument bytes")
+	}
+}

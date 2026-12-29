@@ -1,6 +1,6 @@
 # Reins 核心设计与决策记录
 
-[README](../README.md) 描述产品愿景和开发路线。本文记录第一阶段的设计决策和[验收标准](#第一阶段验收标准)。当前已实现[执行控制与 Trace v1](execution.md)、[内存会话](execution.md#会话与历史快照)和[单次运行的离线评测](evaluation.md)，下文描述完整的第一阶段目标。
+[README](../README.md) 描述产品愿景和开发路线。本文记录第一阶段的设计决策和[验收标准](#第一阶段验收标准)。[执行控制与 Trace v1](execution.md)、[内存会话](execution.md#会话与历史快照)和[单次运行的离线评测](evaluation.md)已实现，[预设模型端到端验收](../examples/coding/README.md)已通过。
 
 ## 已确认的决策
 
@@ -31,7 +31,7 @@
 
 根包通过类型别名保留 `reins.Model`、`reins.Request`、`reins.ToolCall` 和 `reins.Event` 等写法。原有调用代码和 JSON 字段保持兼容。使用反射或 `%T` 时，[模型协议类型](../model.go)的定义包变为 `model`，[事件与采集类型](../observe.go)的定义包变为 `trace`。
 
-新增厂商适配器放在 `providers/<name>` 下，返回 `model.Model`。具体应用的文件工具、测试命令和项目快照由示例应用管理，后续 Coding Agent 示例放在 `examples/` 下。
+新增厂商适配器放在 `providers/<name>` 下，返回 `model.Model`。具体应用的文件工具、测试命令和项目快照由示例应用管理，参见 [Coding Agent 示例](../examples/coding/README.md)。
 
 ## 执行模型
 

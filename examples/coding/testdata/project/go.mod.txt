@@ -1,0 +1,3 @@
+module example.org/csvfix
+
+go 1.22

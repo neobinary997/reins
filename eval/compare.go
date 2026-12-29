@@ -37,6 +37,8 @@ type Comparison struct {
 	CandidateVariant string
 	SuiteRevision    string
 	Cases            []CaseComparison
+	Totals           Totals
+	Metrics          Metrics
 }
 
 // CaseComparison relates one planned task to the evidence on both sides.
@@ -131,6 +133,7 @@ func Compare(baseline, candidate Experiment) (Comparison, error) {
 		}
 		diff.Cases = append(diff.Cases, compareCase(id, a, b))
 	}
+	diff.Totals, diff.Metrics = summarize(diff.Cases)
 	return diff, nil
 }
 

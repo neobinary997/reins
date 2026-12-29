@@ -30,6 +30,8 @@ func ExampleCompare() {
 	if err != nil {
 		panic(err)
 	}
+	t := diff.Totals
+	fmt.Printf("passed %d/%d -> %d/%d\n", t.BaselinePassed(), t.Comparable(), t.CandidatePassed(), t.Comparable())
 	for _, c := range diff.Cases {
 		fmt.Println(c.CaseID, c.Change, c.Baseline.RunID, c.Candidate.RunID)
 		for _, check := range c.Checks {
@@ -39,6 +41,7 @@ func ExampleCompare() {
 		}
 	}
 	// Output:
+	// passed 1/1 -> 0/1
 	// csv regressed run-a run-b
 	// TestCompatibility pass fail
 }

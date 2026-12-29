@@ -14,7 +14,20 @@
 | 执行控制 | 对外提供同步 Run，Step 由 Loop 内部推进。 | 所有调用方共享取消、步数限制和工具结果配对规则。 |
 | 数据契约 | **Trace 是 Loop 与 Eval 之间的标准数据契约。** [Trace v1](#trace-v1) 按 Run 和 Step 组织模型与工具调用。 | 评测器可以直接读取执行事实，无需访问 Loop 内部的可变状态，也能对已有记录追加评测。 |
 
-第一阶段使用一个 Go 模块 `github.com/neobinary997/reins`。根包 `reins` 提供执行和可选会话，`trace` 定义执行记录，`eval` 提供评测。执行和评测都依赖 `trace`，各自可独立使用。
+### 包与目录
+
+第一阶段使用一个 Go 模块 `github.com/neobinary997/reins`。应用可以只引入根包执行任务，也可以只引入 `eval` 评测已有记录。
+
+| 位置 | 职责 | 模块内直接依赖 |
+| --- | --- | --- |
+| 根包 `reins` | Agent、模型与工具契约、执行循环、会话 | `trace` |
+| `trace` | 执行记录、快照和用量汇总 | 无 |
+| `eval` | 离线检查和外部证据 | `trace` |
+| `providers/openai` | [OpenAI Chat Completions 适配器](execution.md#openai-适配器) | `reins` |
+
+根包按执行流程分文件。`agent.go` 定义入口和消息，`run.go` 推进循环，`tool.go` 调度工具，`attempt.go`、`event.go` 和 `capture.go` 记录执行过程，`session.go` 和 `history.go` 处理续接。工具调度、采集和事件共享单次运行的私有状态。测试和可运行的 Go 示例就近放在对应包中。
+
+新增厂商适配器放在 `providers/<name>` 下，返回 `reins.Model`。具体应用的文件工具、测试命令和项目快照由示例应用管理，后续 Coding Agent 示例放在 `examples/` 下。
 
 ## 执行模型
 

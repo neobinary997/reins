@@ -2,6 +2,22 @@
 
 [最小示例](../example_test.go)演示默认执行路径。[执行控制示例](../run_example_test.go)演示如何限制步数、拒绝写入、观察事件并只保留最终答复。两者都使用预设模型。
 
+## OpenAI 适配器
+
+将 [`openai.New`](../providers/openai/openai.go) 返回的 `reins.Model` 传给 `reins.New(model, tools...)`。适配器使用标准库，支持 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 的非流式文本和函数工具调用。应用显式传入配置，适配器不会自行读取环境变量。
+
+| `openai.Config` 字段 | 用法 |
+| --- | --- |
+| `Model`、`APIKey` | 必填。选择能处理任务所需工具的模型。密钥只发给配置的服务，避免打印配置 |
+| `BaseURL` | 默认 `https://api.openai.com/v1`。自定义地址应包含服务要求的路径前缀，适配器追加 `/chat/completions`。使用 HTTPS，本地回环测试也可用 HTTP。不接受用户信息、查询参数或片段，不跟随重定向 |
+| `HTTPClient` | 可选，沿用其 Transport、Jar 和 Timeout。默认使用标准库的默认传输，未设单次请求超时。建议用 `context.WithTimeout` 限制整次 Run |
+
+每轮发送系统指令、消息历史和工具定义。工具参数保留为字符串，交给执行循环校验。失败的工具结果带上错误类别和允许模型读取的内容。适配器不重试，每次 HTTP 调用报告一次 Attempt。默认端点的提供商记为 `openai`，自定义服务记为主机名。响应未指定实际模型时沿用请求模型。输入、输出用量分别来自 `prompt_tokens` 和 `completion_tokens`，缺失时保持未知。
+
+非 2xx 响应可用 `errors.As` 提取 `*openai.HTTPError` 并读取 `StatusCode`，错误中不附带响应正文。传输错误、JSON 解码失败或响应超过 16 MiB 时，模型调用失败。解码成功后，截断、缺失唯一答复或工具批次不合法时，Loop 以 `trace.InvalidResponse` 停止，不执行该批工具。
+
+[离线示例](../providers/openai/example_test.go)和[多轮工具测试](../providers/openai/integration_test.go)使用本地 HTTP 服务。当前范围不含 Responses API、流式输出和厂商特有的推理字段回传。第三方端点需要单独验证兼容性。
+
 ## 配置一次运行
 
 `agent.Run(ctx, input)` 等价于传入零值选项的 `agent.RunWith(ctx, input, reins.RunOptions{})`。选项只影响本次运行。复用同一 Agent 并发运行时，应用负责保证共享的模型、工具和回调自身并发安全。

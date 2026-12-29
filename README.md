@@ -10,7 +10,7 @@
   <a href="#roadmap">Roadmap</a>
 </p>
 
-**Reins 是一个可嵌入 Go 应用的轻量级 Agent Harness SDK。** 你提供模型和工具，Reins 负责执行循环并记录每一步。更换模型、调整提示词或修改工具后，用同一组任务就能检查哪些表现改善了、哪些出现了回归。
+**Reins 是一个可嵌入 Go 应用的轻量级 Agent Harness SDK。** 你可以使用随 SDK 提供的 OpenAI 适配器或接入自己的模型。注册工具后，Reins 负责执行循环并记录每一步。更换模型、调整提示词或修改工具后，用同一组任务就能检查哪些表现改善了、哪些出现了回归。
 
 > **项目状态**　多轮执行、执行控制、Trace v1、内存会话和单次运行的离线评测已通过测试。Coding Agent 端到端验收仍在计划中，SDK 尚未发布。首版范围见[验收标准](docs/design.md#第一阶段验收标准)。
 
@@ -25,6 +25,29 @@ go test -run '^Example$' -count=1 -v .
 预设模型第一轮请求 `read_file`，工具从内存读取示例 README。第二轮模型根据工具结果回答如何运行测试。示例会校验最终答复和 Trace 中的两个步骤。
 
 `reins.New(model, tools...)` 创建可复用的 Agent。`agent.Run(ctx, input)` 默认最多执行 20 步，工具按请求顺序执行。运行结束后，从 `result.Trace.StopReason` 查看停止原因，从 `result.Trace.Summary()` 查看调用次数、耗时和用量完整性。消息包含正文，默认 Trace 只记录执行事实。
+
+## 接入 OpenAI
+
+使用 `github.com/neobinary997/reins/providers/openai` 包创建模型。下面的函数从应用环境读取配置，调用 `agent.Run` 时才会发送请求。
+
+```go
+func newAgent() (*reins.Agent, error) {
+    model, err := openai.New(openai.Config{
+        APIKey: os.Getenv("OPENAI_API_KEY"),
+        Model:  os.Getenv("OPENAI_MODEL"),
+    })
+    if err != nil {
+        return nil, err
+    }
+    return reins.New(model)
+}
+```
+
+默认使用 OpenAI Chat Completions。兼容端点可设置 `Config.BaseURL`。参见[配置与支持范围](docs/execution.md#openai-适配器)和[离线 HTTP 示例](providers/openai/example_test.go)。
+
+```sh
+go test -run '^ExampleNew$' -count=1 -v ./providers/openai
+```
 
 ## 控制一次运行
 

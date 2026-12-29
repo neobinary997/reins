@@ -16,6 +16,8 @@
 
 非 2xx 响应可用 `errors.As` 提取 `*openai.HTTPError` 并读取 `StatusCode`，错误中不附带响应正文。传输错误、JSON 解码失败或响应超过 16 MiB 时，模型调用失败。解码成功后，截断、缺失唯一答复或工具批次不合法时，Loop 以 `trace.InvalidResponse` 停止，不执行该批工具。
 
+即使重定向的 Location 损坏，适配器也只返回 HTTP 状态错误，不在错误中回显该头值。唯一答复中的工具批次损坏时，Trace 仍保留可识别的 `length` 或 `tool_calls`，整批不进入执行和历史。
+
 [离线示例](../providers/openai/example_test.go)和[多轮工具测试](../providers/openai/integration_test.go)使用本地 HTTP 服务。当前范围不含 Responses API、流式输出和厂商特有的推理字段回传。第三方端点需要单独验证兼容性。
 
 ## 配置一次运行

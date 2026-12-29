@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neobinary997/reins"
 	"github.com/neobinary997/reins/providers/openai"
@@ -75,13 +76,16 @@ func TestDefaultEndpoint(t *testing.T) {
 }
 
 func TestHTTPFailures(t *testing.T) {
-	for _, status := range []int{307, 401, 429, 500} {
+	for _, status := range []int{302, 307, 401, 429, 500} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			count := 0
 			agent := newAgent(t, func(req *http.Request) (*http.Response, error) {
 				count++
 				resp := response(status, "private error response")
 				resp.Header.Set("Location", "https://api.openai.com/other")
+				if status == 302 {
+					resp.Header.Set("Location", "https://example.org/%invalid/private")
+				}
 				return resp, nil
 			})
 			result, err := agent.Run(context.Background(), "private input")
@@ -114,30 +118,60 @@ func TestCancellation(t *testing.T) {
 	}
 }
 
+func TestClientTimeout(t *testing.T) {
+	client := &http.Client{
+		Timeout: time.Second,
+		Transport: transport(func(req *http.Request) (*http.Response, error) {
+			if _, ok := req.Context().Deadline(); !ok {
+				t.Fatal("custom transport did not receive the client timeout")
+			}
+			return nil, context.DeadlineExceeded
+		}),
+	}
+	model, err := openai.New(openai.Config{APIKey: "key", Model: "demo", HTTPClient: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := model.Generate(context.Background(), reins.Request{})
+	if !errors.Is(err, context.DeadlineExceeded) || len(reply.Attempts) != 1 ||
+		!errors.Is(reply.Attempts[0].Err, context.DeadlineExceeded) {
+		t.Fatalf("unexpected timeout: %+v, %v", reply, err)
+	}
+}
+
 func TestInvalidResponseNeverExecutesTools(t *testing.T) {
 	const call = `{"id":"x","type":"function","function":{"name":"write","arguments":"{}"}}`
+	const incomplete = `{"id":"y","type":"function","function":{}}`
 	batch := func(reason, calls string) string {
 		return fmt.Sprintf(`{"choices":[{"finish_reason":%q,"message":{"role":"assistant","content":null,"tool_calls":[%s]}}]}`, reason, calls)
 	}
-	for name, body := range map[string]string{
-		"truncated":        batch("length", call),
-		"duplicate ID":     batch("tool_calls", call+","+call),
-		"unsupported tool": batch("tool_calls", call+`,{"id":"y","type":"custom"}`),
-		"wrong finish":     batch("stop", call),
-		"no choices":       `{"choices":[]}`,
-		"missing message":  `{"choices":[{"finish_reason":"stop"}]}`,
-		"trailing data":    batch("tool_calls", call) + "{}",
+	for name, tc := range map[string]struct{ body, finish string }{
+		"truncated":        {batch("length", call), "length"},
+		"truncated name":   {batch("length", incomplete), "length"},
+		"duplicate ID":     {batch("tool_calls", call+","+call), "tool_calls"},
+		"unsupported tool": {batch("tool_calls", call+`,{"id":"y","type":"custom"}`), "tool_calls"},
+		"missing name":     {batch("tool_calls", call+","+incomplete), "tool_calls"},
+		"wrong finish":     {batch("stop", call), ""},
+		"invalid stop":     {batch("stop", incomplete), ""},
+		"stop with text":   {strings.Replace(batch("stop", incomplete), "null", `"draft"`, 1), ""},
+		"no choices":       {`{"choices":[]}`, ""},
+		"missing message":  {`{"choices":[{"finish_reason":"stop"}]}`, ""},
+		"trailing data":    {batch("tool_calls", call) + "{}", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			agent := newAgent(t, func(*http.Request) (*http.Response, error) {
-				return response(200, body), nil
+				return response(200, tc.body), nil
 			}, reins.Tool{Definition: reins.ToolDefinition{Name: "write"}, Execute: func(context.Context, json.RawMessage) (string, error) {
 				t.Fatal("invalid batch executed")
 				return "", nil
 			}})
 			result, err := agent.Run(context.Background(), "hello")
-			if err == nil || result.Trace.Summary().Attempts != 1 || result.Trace.Summary().ToolCalls != 0 {
+			if err == nil || result.Trace.Summary().Attempts != 1 || result.Trace.Summary().ToolCalls != 0 ||
+				len(result.Messages) != 1 || result.Output != "" {
 				t.Fatalf("unexpected trace: %+v, %v", result.Trace, err)
+			}
+			if got := result.Trace.Steps[0].ModelCall.FinishReason; got != tc.finish {
+				t.Fatalf("finish reason = %q, want %q", got, tc.finish)
 			}
 			if name == "trailing data" {
 				if result.Trace.StopReason != trace.ModelError || result.Trace.Steps[0].ModelCall.Attempts[0].Status != trace.Failed {

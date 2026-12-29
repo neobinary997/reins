@@ -64,6 +64,10 @@ func New(cfg Config) (model.Model, error) {
 	if c := cfg.HTTPClient; c != nil {
 		client.Transport, client.Jar, client.Timeout = c.Transport, c.Jar, c.Timeout
 	}
+	if client.Transport == nil {
+		client.Transport = http.DefaultTransport
+	}
+	client.Transport = noRedirectTransport{client.Transport}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	api := adapter{
 		client:   client,
@@ -73,6 +77,28 @@ func New(cfg Config) (model.Model, error) {
 		provider: provider,
 	}
 	return model.Model{Name: cfg.Model, Generate: api.generate}, nil
+}
+
+// http.Client parses Location before calling CheckRedirect. Discard it at the
+// transport boundary so malformed headers still yield a status-only HTTPError.
+type noRedirectTransport struct{ http.RoundTripper }
+
+func (t noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err == nil && resp != nil && resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.Header.Get("Location") != "" {
+		clean := *resp
+		clean.Header = resp.Header.Clone()
+		clean.Header.Del("Location")
+		return &clean, nil
+	}
+	return resp, err
+}
+
+// Preserve cancellation for custom transports that implement the legacy hook.
+func (t noRedirectTransport) CancelRequest(req *http.Request) {
+	if c, ok := t.RoundTripper.(interface{ CancelRequest(*http.Request) }); ok {
+		c.CancelRequest(req)
+	}
 }
 
 type adapter struct {

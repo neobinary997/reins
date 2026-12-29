@@ -95,7 +95,16 @@ type completion struct {
 	} `json:"usage"`
 }
 
-// Leave invalid completions unfinished so the loop rejects the entire batch.
+// Keep diagnostic reasons that cannot turn a malformed reply into a final answer.
+func invalidReply(reason string) model.Reply {
+	switch reason {
+	case model.FinishLength, model.FinishToolCalls:
+		return model.Reply{FinishReason: reason}
+	default:
+		return model.Reply{}
+	}
+}
+
 // Argument strings are passed through for the loop's per-tool validation.
 func (c completion) reply() model.Reply {
 	if len(c.Choices) != 1 {
@@ -104,7 +113,7 @@ func (c completion) reply() model.Reply {
 	choice := c.Choices[0]
 	m := choice.Message
 	if m.Role != "assistant" {
-		return model.Reply{}
+		return invalidReply(choice.FinishReason)
 	}
 	reply := model.Reply{FinishReason: choice.FinishReason}
 	if m.Content != nil {
@@ -112,7 +121,7 @@ func (c completion) reply() model.Reply {
 	}
 	if m.Refusal != "" {
 		if len(m.ToolCalls) != 0 {
-			return model.Reply{}
+			return invalidReply(choice.FinishReason)
 		}
 		reply.Text = m.Refusal
 	} else if m.Content == nil && choice.FinishReason == model.FinishStop {
@@ -120,7 +129,7 @@ func (c completion) reply() model.Reply {
 	}
 	for _, call := range m.ToolCalls {
 		if call.Type != "function" || call.Function.Name == "" {
-			return model.Reply{}
+			return invalidReply(choice.FinishReason)
 		}
 		reply.Calls = append(reply.Calls, model.ToolCall{
 			ID: call.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments),

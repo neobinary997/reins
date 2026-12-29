@@ -36,6 +36,7 @@ type Request struct {
 const (
 	FinishStop      = "stop"
 	FinishToolCalls = "tool_calls"
+	FinishLength    = "length"
 )
 
 // Reply is a structured model response. Adapters must explicitly signal completion.
@@ -43,6 +44,8 @@ type Reply struct {
 	Text         string
 	Calls        []ToolCall
 	FinishReason string
+	// Attempts lists requests observed by the adapter, even when Generate fails.
+	Attempts []Attempt `json:"-"`
 }
 
 // Model describes an application-provided model adapter.
@@ -90,6 +93,7 @@ type Result struct {
 	Output   string
 	Messages []Message
 	Trace    trace.Run
+	Usage    trace.Usage
 }
 
 // ErrInvalidResponse indicates that the model did not provide a usable reply.

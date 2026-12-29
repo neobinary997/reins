@@ -86,6 +86,11 @@ func (a *Agent) generate(ctx context.Context, req Request, step *trace.Step) (Re
 		StepID: step.ID, Model: a.model.Name,
 	}
 	reply, err := a.model.Generate(ctx, req)
+	call.Attempts = recordAttempts(call.ID, reply.Attempts)
+	switch reply.FinishReason {
+	case FinishStop, FinishToolCalls, FinishLength:
+		call.FinishReason = reply.FinishReason
+	}
 	reason := trace.Completed
 	switch {
 	case ctx.Err() != nil:
@@ -94,8 +99,6 @@ func (a *Agent) generate(ctx context.Context, req Request, step *trace.Step) (Re
 		reason = trace.ModelError
 	case !reply.valid():
 		reason, err = trace.InvalidResponse, ErrInvalidResponse
-	default:
-		call.FinishReason = reply.FinishReason
 	}
 	finishRecord(&call.Record, reason)
 	step.ModelCall = call
@@ -123,6 +126,7 @@ func (reply Reply) valid() bool {
 func (r *Result) finish(reason trace.StopReason, err error) (Result, error) {
 	r.Trace.StopReason = reason
 	finishRecord(&r.Trace.Record, reason)
+	r.Usage = r.Trace.Summary().Usage
 	return *r, err
 }
 

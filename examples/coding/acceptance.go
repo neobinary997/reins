@@ -51,41 +51,7 @@ func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 	}
 	return eval.Evaluate(ctx, in, check("TestCSV"), check("TestCompatibility"), eval.Check{
 		Name: "first_model_call", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
-			if len(in.Trace.Steps) == 0 || in.Trace.Steps[0].Number != 1 {
-				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first step unavailable"}, nil
-			}
-			call := in.Trace.Steps[0].ModelCall
-			attempts := call.Attempts
-			if len(attempts) == 0 || attempts[0].Number != 1 {
-				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first attempt unavailable"}, nil
-			}
-			first := attempts[0]
-			if first.Status == trace.Succeeded {
-				return eval.Verdict{Status: eval.Pass, Reason: "first request succeeded"}, nil
-			}
-			if first.ErrorKind == "timeout" {
-				if len(attempts) == 1 && (call.Status == trace.Failed || call.Status == trace.Canceled) {
-					return eval.Verdict{Status: eval.Fail, Reason: "timeout without recovery"}, nil
-				}
-				if len(attempts) < 2 || attempts[1].Number != 2 {
-					return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first retry unavailable"}, nil
-				}
-				if len(attempts) > 2 {
-					return eval.Verdict{Status: eval.Fail, Reason: "additional attempts after first retry"}, nil
-				}
-				switch attempts[1].Status {
-				case trace.Succeeded:
-					return eval.Verdict{Status: eval.Pass, Reason: "timeout recovered after one retry"}, nil
-				case trace.Failed, trace.Canceled:
-					return eval.Verdict{Status: eval.Fail, Reason: "first retry did not succeed"}, nil
-				default:
-					return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first retry result unavailable"}, nil
-				}
-			}
-			if first.Status == "" && first.ErrorKind == "" {
-				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first request result unavailable"}, nil
-			}
-			return eval.Verdict{Status: eval.Fail, Reason: "first request failed: " + first.ErrorKind}, nil
+			return firstModelCall(in.Trace.Steps), nil
 		}},
 		eval.Check{Name: "instruction", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
 			if len(in.Trace.Steps) == 0 || in.Trace.Steps[0].Number != 1 {
@@ -107,6 +73,51 @@ func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 			return eval.Verdict{Status: eval.Fail, Reason: "task missing from model request"}, nil
 		}},
 	)
+}
+
+// Accept an immediate success or exactly one successful retry after a timeout.
+func firstModelCall(steps []trace.Step) eval.Verdict {
+	if len(steps) == 0 || steps[0].Number != 1 {
+		return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first step unavailable"}
+	}
+	call := steps[0].ModelCall
+	attempts := call.Attempts
+	if len(attempts) == 0 || attempts[0].Number != 1 {
+		return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first attempt unavailable"}
+	}
+	first := attempts[0]
+	switch {
+	case first.Status == trace.Succeeded:
+		return eval.Verdict{Status: eval.Pass, Reason: "first request succeeded"}
+	case first.Status == trace.Canceled:
+		return eval.Verdict{Status: eval.Fail, Reason: "first request canceled"}
+	case first.ErrorKind != "" && first.ErrorKind != "timeout":
+		return eval.Verdict{Status: eval.Fail, Reason: "first request failed: " + first.ErrorKind}
+	case first.Status != trace.Failed && first.ErrorKind == "":
+		return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first request result unavailable"}
+	}
+
+	// A provider reply can fail validation after a successful retry.
+	if len(attempts) == 1 && call.FinishReason == "" && (call.Status == trace.Failed || call.Status == trace.Canceled) {
+		return eval.Verdict{Status: eval.Fail, Reason: "first request failed without recovery"}
+	}
+	if len(attempts) < 2 || attempts[1].Number != 2 {
+		return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first retry unavailable"}
+	}
+	if len(attempts) > 2 {
+		return eval.Verdict{Status: eval.Fail, Reason: "additional attempts after first retry"}
+	}
+	retry := attempts[1]
+	switch {
+	case retry.Status == trace.Failed, retry.Status == trace.Canceled, retry.Status == "" && retry.ErrorKind != "":
+		return eval.Verdict{Status: eval.Fail, Reason: "first retry did not succeed"}
+	case retry.Status != trace.Succeeded:
+		return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first retry result unavailable"}
+	case first.ErrorKind == "":
+		return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first request error kind unavailable"}
+	default:
+		return eval.Verdict{Status: eval.Pass, Reason: "timeout recovered after one retry"}
+	}
 }
 
 // The agent sees only the public tests. Install the compatibility test after Run.

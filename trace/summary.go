@@ -74,15 +74,15 @@ func (r Run) Summary() Summary {
 			if attempt.Number != 0 && attempt.Number != j+1 {
 				missingRecords = true
 			}
-			// Absent statuses in old traces do not establish failure.
-			if attempt.Status != Failed && attempt.Status != Canceled {
+			if !attempt.failed() {
 				allFailed = false
 			}
 			addTokens(&s.Usage.InputTokens, &s.Usage.InputComplete, attempt.InputTokens)
 			addTokens(&s.Usage.OutputTokens, &s.Usage.OutputComplete, attempt.OutputTokens)
 		}
-		// A successful decision cannot be accounted for by failed attempts alone.
-		if allFailed && (step.acceptedReply() || !last || end.requiresReply()) {
+		// A reply can fail validation after the request itself succeeded.
+		invalidReply := end == InvalidResponse && call.FinishReason != ""
+		if allFailed && (invalidReply || step.acceptedReply() || !last || end.requiresReply()) {
 			missingRecords = true
 		}
 	}
@@ -90,6 +90,11 @@ func (r Run) Summary() Summary {
 		s.Usage.InputComplete, s.Usage.OutputComplete = false, false
 	}
 	return s
+}
+
+func (a *Attempt) failed() bool {
+	// An archived error can outlive its status. Missing both proves nothing.
+	return a.Status == Failed || a.Status == Canceled || (a.Status == "" && a.ErrorKind != "")
 }
 
 func (step *Step) acceptedReply() bool {

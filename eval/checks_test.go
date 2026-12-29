@@ -207,6 +207,10 @@ func TestBudgetWithMissingOutcomes(t *testing.T) {
 	}
 	tools := step(trace.Succeeded, trace.Succeeded, trace.Succeeded, "tool_calls")
 	answer := step(trace.Succeeded, trace.Succeeded, trace.Succeeded, "stop")
+	timeout := step(trace.Succeeded, trace.Succeeded, "", "stop")
+	timeout.ModelCall.Attempts[0].ErrorKind = "timeout"
+	truncated := step(trace.Failed, trace.Failed, trace.Failed, "length")
+	truncated.ModelCall.Attempts[0].ErrorKind = "timeout"
 	for _, tc := range []struct {
 		name     string
 		stop     trace.StopReason
@@ -215,6 +219,10 @@ func TestBudgetWithMissingOutcomes(t *testing.T) {
 		complete bool
 	}{
 		{"lost successful retry", trace.Completed, []trace.Step{step(trace.Succeeded, trace.Succeeded, trace.Failed, "tool_calls"), answer}, 2, false},
+		{"only timeout kind survives", trace.Completed, []trace.Step{timeout}, 1, false},
+		{"lost retry before truncated reply", trace.InvalidResponse, []trace.Step{truncated}, 1, false},
+		{"truncated reply after successful request", trace.InvalidResponse, []trace.Step{step(trace.Failed, trace.Failed, trace.Succeeded, "length")}, 1, true},
+		{"failed request without reply", trace.InvalidResponse, []trace.Step{step(trace.Failed, trace.Failed, trace.Failed, "")}, 1, true},
 		{"lost retry after cancellation", trace.Completed, []trace.Step{step(trace.Succeeded, trace.Succeeded, trace.Canceled, "stop")}, 1, false},
 		{"lost model error", trace.ModelError, []trace.Step{tools}, 1, false},
 		{"lost invalid response", trace.InvalidResponse, []trace.Step{tools}, 1, false},
@@ -223,6 +231,7 @@ func TestBudgetWithMissingOutcomes(t *testing.T) {
 		{"lost intermediate call", trace.Completed, []trace.Step{{}, answer}, 1, false},
 		{"lost terminal call", trace.ModelError, []trace.Step{tools, {Record: trace.Record{Status: trace.Failed}}}, 1, false},
 		{"model failed", trace.ModelError, []trace.Step{step(trace.Failed, trace.Failed, trace.Failed, "")}, 1, true},
+		{"model error with partial reply", trace.ModelError, []trace.Step{step(trace.Failed, trace.Failed, trace.Failed, "length")}, 1, true},
 		{"invalid tool batch", trace.InvalidResponse, []trace.Step{step(trace.Failed, trace.Failed, trace.Succeeded, "tool_calls")}, 1, true},
 		{"check failed", trace.CheckError, []trace.Step{step(trace.Failed, trace.Succeeded, trace.Succeeded, "tool_calls")}, 1, true},
 		{"canceled before dispatch", trace.ContextCanceled, []trace.Step{tools, {Record: trace.Record{Status: trace.Canceled}}}, 1, true},

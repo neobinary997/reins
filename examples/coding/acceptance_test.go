@@ -141,33 +141,47 @@ func TestMissingFirstRequest(t *testing.T) {
 	unknown := trace.Attempt{Number: 2}
 	failed := timeout
 	failed.Number = 2
+	noKind := trace.Attempt{Number: 1, Record: trace.Record{Status: trace.Failed}}
+	canceled := trace.Attempt{Number: 1, Record: trace.Record{Status: trace.Canceled}}
 	later := success
 	later.Number = 3
+	ok := trace.ModelCall{Record: trace.Record{Status: trace.Succeeded}}
+	failedCall := trace.ModelCall{Record: trace.Record{Status: trace.Failed}}
+	truncated := failedCall
+	truncated.FinishReason = reins.FinishLength
 	for _, tc := range []struct {
 		name                      string
 		step                      int
 		attempts                  []trace.Attempt
-		status                    trace.Status
+		call                      trace.ModelCall
 		wantCall, wantInstruction eval.Status
 	}{
-		{"first", 1, []trace.Attempt{success}, trace.Succeeded, eval.Pass, eval.Pass},
-		{"retry", 1, []trace.Attempt{timeout, retry}, trace.Succeeded, eval.Pass, eval.Pass},
-		{"missing step", 2, []trace.Attempt{success}, trace.Succeeded, eval.InsufficientEvidence, eval.InsufficientEvidence},
-		{"unnumbered step", 0, []trace.Attempt{success}, trace.Succeeded, eval.InsufficientEvidence, eval.InsufficientEvidence},
-		{"missing attempt", 1, []trace.Attempt{retry}, trace.Succeeded, eval.InsufficientEvidence, eval.Pass},
-		{"missing retry", 1, []trace.Attempt{timeout, later}, trace.Succeeded, eval.InsufficientEvidence, eval.Pass},
-		{"timeout only", 1, []trace.Attempt{timeout}, trace.Succeeded, eval.InsufficientEvidence, eval.Pass},
-		{"missing first outcome", 1, []trace.Attempt{{Number: 1}}, trace.Succeeded, eval.InsufficientEvidence, eval.Pass},
-		{"unknown retry result", 1, []trace.Attempt{timeout, unknown}, trace.Succeeded, eval.InsufficientEvidence, eval.Pass},
-		{"failed call", 1, []trace.Attempt{timeout}, trace.Failed, eval.Fail, eval.Pass},
-		{"failed retry", 1, []trace.Attempt{timeout, failed}, trace.Failed, eval.Fail, eval.Pass},
-		{"second retry", 1, []trace.Attempt{timeout, failed, later}, trace.Succeeded, eval.Fail, eval.Pass},
-		{"retry succeeded before invalid reply", 1, []trace.Attempt{timeout, retry}, trace.Failed, eval.Pass, eval.Pass},
+		{"first", 1, []trace.Attempt{success}, ok, eval.Pass, eval.Pass},
+		{"retry", 1, []trace.Attempt{timeout, retry}, ok, eval.Pass, eval.Pass},
+		{"missing step", 2, []trace.Attempt{success}, ok, eval.InsufficientEvidence, eval.InsufficientEvidence},
+		{"unnumbered step", 0, []trace.Attempt{success}, ok, eval.InsufficientEvidence, eval.InsufficientEvidence},
+		{"missing attempt", 1, []trace.Attempt{retry}, ok, eval.InsufficientEvidence, eval.Pass},
+		{"missing retry", 1, []trace.Attempt{timeout, later}, ok, eval.InsufficientEvidence, eval.Pass},
+		{"timeout only", 1, []trace.Attempt{timeout}, ok, eval.InsufficientEvidence, eval.Pass},
+		{"missing first outcome", 1, []trace.Attempt{{Number: 1}}, ok, eval.InsufficientEvidence, eval.Pass},
+		{"unknown retry result", 1, []trace.Attempt{timeout, unknown}, ok, eval.InsufficientEvidence, eval.Pass},
+		{"failed call", 1, []trace.Attempt{timeout}, failedCall, eval.Fail, eval.Pass},
+		{"failed retry", 1, []trace.Attempt{timeout, failed}, failedCall, eval.Fail, eval.Pass},
+		{"second retry", 1, []trace.Attempt{timeout, failed, later}, ok, eval.Fail, eval.Pass},
+		{"retry succeeded before invalid reply", 1, []trace.Attempt{timeout, retry}, truncated, eval.Pass, eval.Pass},
+		{"missing retry before invalid reply", 1, []trace.Attempt{timeout}, truncated, eval.InsufficientEvidence, eval.Pass},
+		{"retry timeout without status", 1, []trace.Attempt{timeout, {Number: 2, Record: trace.Record{ErrorKind: "timeout"}}}, failedCall, eval.Fail, eval.Pass},
+		{"missing first error kind", 1, []trace.Attempt{noKind, retry}, ok, eval.InsufficientEvidence, eval.Pass},
+		{"failed retry regardless of first error kind", 1, []trace.Attempt{noKind, failed}, failedCall, eval.Fail, eval.Pass},
+		{"first canceled", 1, []trace.Attempt{canceled}, failedCall, eval.Fail, eval.Pass},
+		{"first provider error", 1, []trace.Attempt{{Number: 1, Record: trace.Record{Status: trace.Failed, ErrorKind: "provider_error"}}, retry}, ok, eval.Fail, eval.Pass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			call := trace.ModelCall{Record: trace.Record{Status: tc.status}, Attempts: tc.attempts, Input: trace.Content{
+			call := tc.call
+			call.Attempts = tc.attempts
+			call.Input = trace.Content{
 				State: trace.Complete, Text: `{"Messages":[{"Role":"user","Text":"task"}]}`,
-			}}
+			}
 			in := eval.Input{Case: eval.Case{Input: "task"}, Trace: trace.Run{
 				Version: 1, Record: trace.Record{ID: "r"}, Steps: []trace.Step{{Number: tc.step, ModelCall: call}},
 			}}

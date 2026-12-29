@@ -18,6 +18,14 @@ type RunOptions struct {
 	// CheckTool receives an isolated request before execution. False denies
 	// the call. A non-nil error stops the run without executing the call.
 	CheckTool func(context.Context, ToolCall) (bool, error)
+	// Observe receives events synchronously in run order, even during shutdown.
+	Observe func(context.Context, Event)
+}
+
+type execution struct {
+	agent  *Agent
+	opts   RunOptions
+	result Result
 }
 
 // Run executes up to 20 model decisions synchronously. Each decision includes all
@@ -39,51 +47,67 @@ func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Res
 	if err != nil {
 		return Result{}, err
 	}
-	result := Result{
+	x := execution{agent: a, opts: opts}
+	result := &x.result
+	*result = Result{
 		Messages: []Message{{Role: RoleUser, Text: input}},
 		Trace: trace.Run{
-			Record:  trace.Record{ID: id, StartedAt: time.Now()},
+			Record:  trace.Record{ID: id, StartedAt: time.Now(), Status: trace.Running},
 			Version: 1, AgentID: a.id,
 		},
 	}
+	x.emit(ctx, RunStarted, "", result.Trace.Record, "", "")
 	for i := range opts.MaxSteps {
 		number := i + 1
 		if err := ctx.Err(); err != nil {
-			return result.finish(trace.ContextCanceled, err)
+			return x.finish(ctx, trace.ContextCanceled, err)
 		}
 		req := Request{Messages: cloneMessages(result.Messages), Tools: cloneDefinitions(a.definitions)}
-		if err := ctx.Err(); err != nil {
-			return result.finish(trace.ContextCanceled, err)
-		}
 		step := trace.Step{
-			Record: trace.Record{ID: fmt.Sprintf("%s/%d", id, number), StartedAt: time.Now()},
+			Record: trace.Record{ID: fmt.Sprintf("%s/%d", id, number), StartedAt: time.Now(), Status: trace.Running},
 			RunID:  id, Number: number,
 		}
-		reply, reason, err := a.generate(ctx, req, &step)
+		x.emit(ctx, StepStarted, step.ID, step.Record, "", "")
+		reply, reason, err := x.generate(ctx, req, &step)
 		if err == nil {
 			calls := cloneCalls(reply.Calls)
 			result.Messages = append(result.Messages, Message{Role: RoleAssistant, Text: reply.Text, Calls: calls})
 			if len(calls) == 0 {
 				result.Output = reply.Text
 			} else {
-				reason, err = a.executeBatch(ctx, opts, calls, &step, &result)
+				reason, err = x.executeBatch(ctx, calls, &step)
 			}
 		}
 		finishRecord(&step.Record, reason)
 		result.Trace.Steps = append(result.Trace.Steps, step)
+		x.emit(ctx, StepFinished, step.ID, step.Record, "", "")
 		if err != nil || len(reply.Calls) == 0 {
-			return result.finish(reason, err)
+			return x.finish(ctx, reason, err)
 		}
 	}
-	return result.finish(trace.StepLimit, nil)
+	if err := ctx.Err(); err != nil {
+		return x.finish(ctx, trace.ContextCanceled, err)
+	}
+	return x.finish(ctx, trace.StepLimit, nil)
 }
 
-func (a *Agent) generate(ctx context.Context, req Request, step *trace.Step) (Reply, trace.StopReason, error) {
-	call := trace.ModelCall{
-		Record: trace.Record{ID: step.ID + "/model", StartedAt: time.Now()},
-		StepID: step.ID, Model: a.model.Name,
+func (x *execution) generate(ctx context.Context, req Request, step *trace.Step) (Reply, trace.StopReason, error) {
+	if err := ctx.Err(); err != nil {
+		return Reply{}, trace.ContextCanceled, err
 	}
-	reply, err := a.model.Generate(ctx, req)
+	call := trace.ModelCall{
+		Record: trace.Record{ID: step.ID + "/model", Status: trace.Pending},
+		StepID: step.ID, Model: x.agent.model.Name,
+	}
+	x.emit(ctx, ModelStarting, step.ID, call.Record, call.Model, "")
+	if err := ctx.Err(); err != nil {
+		finishRecord(&call.Record, trace.ContextCanceled)
+		step.ModelCall = call
+		x.emit(ctx, ModelFinished, step.ID, call.Record, call.Model, "")
+		return Reply{}, trace.ContextCanceled, err
+	}
+	call.StartedAt = time.Now()
+	reply, err := x.agent.model.Generate(ctx, req)
 	call.Attempts = recordAttempts(call.ID, reply.Attempts)
 	switch reply.FinishReason {
 	case FinishStop, FinishToolCalls, FinishLength:
@@ -100,6 +124,10 @@ func (a *Agent) generate(ctx context.Context, req Request, step *trace.Step) (Re
 	}
 	finishRecord(&call.Record, reason)
 	step.ModelCall = call
+	for _, attempt := range call.Attempts {
+		x.emit(ctx, AttemptReported, step.ID, attempt.Record, attempt.Model, "")
+	}
+	x.emit(ctx, ModelFinished, step.ID, call.Record, call.Model, "")
 	return reply, reason, err
 }
 
@@ -131,10 +159,12 @@ func (reply Reply) valid() bool {
 	return true
 }
 
-func (r *Result) finish(reason trace.StopReason, err error) (Result, error) {
+func (x *execution) finish(ctx context.Context, reason trace.StopReason, err error) (Result, error) {
+	r := &x.result
 	r.Trace.StopReason = reason
 	finishRecord(&r.Trace.Record, reason)
 	r.Usage = r.Trace.Summary().Usage
+	x.emit(ctx, RunFinished, "", r.Trace.Record, "", "")
 	return *r, err
 }
 

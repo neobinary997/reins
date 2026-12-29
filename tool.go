@@ -86,23 +86,28 @@ func cloneMessages(messages []Message) []Message {
 }
 
 // Keep every accepted request paired, including the tail of an interrupted batch.
-func (a *Agent) executeBatch(ctx context.Context, opts RunOptions, calls []ToolCall, step *trace.Step, result *Result) (trace.StopReason, error) {
+func (x *execution) executeBatch(ctx context.Context, calls []ToolCall, step *trace.Step) (trace.StopReason, error) {
 	var failure error
+	step.ToolCalls = make([]trace.ToolCall, len(calls))
 	for i, call := range calls {
-		record := trace.ToolCall{
+		step.ToolCalls[i] = trace.ToolCall{
 			Record: trace.Record{ID: fmt.Sprintf("%s/tool/%d", step.ID, i+1), Status: trace.Pending},
 			StepID: step.ID, Name: call.Name, CallID: call.ID, RequestedAt: step.ModelCall.EndedAt, ResultSource: "loop",
 		}
+		x.emit(ctx, ToolRequested, step.ID, step.ToolCalls[i].Record, call.Name, call.ID)
+	}
+	for i, call := range calls {
+		record := &step.ToolCalls[i]
 		value := ToolResult{CallID: call.ID}
 		if failure != nil || ctx.Err() != nil {
 			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
 		} else {
-			value.Content, failure = a.execute(ctx, opts, call, &record)
+			value.Content, failure = x.execute(ctx, call, record)
 		}
 		value.ErrorKind = record.ErrorKind
 		record.EndedAt = time.Now()
-		step.ToolCalls = append(step.ToolCalls, record)
-		result.Messages = append(result.Messages, Message{Role: RoleTool, Result: &value})
+		x.result.Messages = append(x.result.Messages, Message{Role: RoleTool, Result: &value})
+		x.emit(ctx, ToolFinished, step.ID, record.Record, call.Name, call.ID)
 	}
 	if ctx.Err() != nil {
 		return trace.ContextCanceled, cancellationError(ctx, failure)
@@ -113,8 +118,8 @@ func (a *Agent) executeBatch(ctx context.Context, opts RunOptions, calls []ToolC
 	return trace.Completed, nil
 }
 
-func (a *Agent) execute(ctx context.Context, opts RunOptions, call ToolCall, record *trace.ToolCall) (string, error) {
-	tool, found := a.tools[call.Name]
+func (x *execution) execute(ctx context.Context, call ToolCall, record *trace.ToolCall) (string, error) {
+	tool, found := x.agent.tools[call.Name]
 	if !found {
 		record.Status, record.ErrorKind = trace.Failed, "unknown_tool"
 		return "", nil
@@ -123,10 +128,10 @@ func (a *Agent) execute(ctx context.Context, opts RunOptions, call ToolCall, rec
 		record.Status, record.ErrorKind = trace.Failed, "invalid_arguments"
 		return "", nil
 	}
-	if opts.CheckTool != nil && ctx.Err() == nil {
+	if x.opts.CheckTool != nil && ctx.Err() == nil {
 		snapshot := call
 		snapshot.Arguments = slices.Clone(call.Arguments)
-		allowed, err := opts.CheckTool(ctx, snapshot)
+		allowed, err := x.opts.CheckTool(ctx, snapshot)
 		switch {
 		case ctx.Err() != nil:
 			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
@@ -138,6 +143,10 @@ func (a *Agent) execute(ctx context.Context, opts RunOptions, call ToolCall, rec
 			record.Status, record.ErrorKind = trace.Rejected, "rejected"
 			return "", nil
 		}
+	}
+	if ctx.Err() == nil {
+		record.Status = trace.Running
+		x.emit(ctx, ToolStarting, record.StepID, record.Record, call.Name, call.ID)
 	}
 	if ctx.Err() != nil {
 		record.Status, record.ErrorKind = trace.Canceled, "not_executed"

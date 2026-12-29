@@ -79,3 +79,52 @@ func TestRecoverableToolFailures(t *testing.T) {
 	}
 	assertPrivate(t, result.Trace)
 }
+
+func TestCancellationBetweenToolCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status trace.Status
+		kind   string
+	}{
+		{"completed", nil, trace.Succeeded, ""},
+		{"interrupted", context.Canceled, trace.Canceled, "outcome_unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			started := make(chan struct{})
+			model := reins.Model{Name: "script", Generate: func(context.Context, reins.Request) (reins.Reply, error) {
+				return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{
+					{ID: "a", Name: "write", Arguments: json.RawMessage("{}")},
+					{ID: "b", Name: "write", Arguments: json.RawMessage("{}")},
+				}}, nil
+			}}
+			tool := reins.Tool{Definition: reins.ToolDefinition{Name: "write"}, Execute: func(ctx context.Context, _ json.RawMessage) (string, error) {
+				close(started)
+				<-ctx.Done()
+				return "written", tc.err
+			}}
+			agent, err := reins.New(model, tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			go func() { <-started; cancel() }()
+			result, err := agent.Run(ctx, "input")
+			if !errors.Is(err, context.Canceled) || result.Trace.StopReason != trace.ContextCanceled || len(result.Messages) != 4 ||
+				len(result.Trace.Steps) != 1 || len(result.Trace.Steps[0].ToolCalls) != 2 {
+				t.Fatalf("unexpected cancellation: %+v, %v", result, err)
+			}
+			first, second := result.Messages[2].Result, result.Messages[3].Result
+			records := result.Trace.Steps[0].ToolCalls
+			if first == nil || first.CallID != "a" || first.ErrorKind != tc.kind || records[0].Status != tc.status || records[0].StartedAt.IsZero() ||
+				(tc.err == nil && first.Content != "written") {
+				t.Fatalf("lost first outcome: %+v, %+v", first, records[0])
+			}
+			if second == nil || second.CallID != "b" || second.ErrorKind != "not_executed" || records[1].Status != trace.Canceled ||
+				!records[1].StartedAt.IsZero() || records[1].ResultSource != "loop" {
+				t.Fatalf("unexpected second outcome: %+v, %+v", second, records[1])
+			}
+		})
+	}
+}

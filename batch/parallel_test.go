@@ -18,6 +18,37 @@ type parallelResult struct {
 	err    error
 }
 
+// Cancel when the worker derives the sample deadline, after assignment but
+// before Prepare. No application callbacks have started at this point.
+type cancelOnDeadline struct {
+	context.Context
+	cancel context.CancelFunc
+}
+
+func (c cancelOnDeadline) Deadline() (time.Time, bool) {
+	c.cancel()
+	return c.Context.Deadline()
+}
+
+func TestCancelBeforeParallelPrepare(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	opts := batch.Options{ID: "b", Variant: "v", Parallelism: 2, Timeout: time.Second}
+	r, err := batch.Run(cancelOnDeadline{ctx, cancel}, lifecycleSuite(eval.OutputEquals("ok")), opts,
+		func(context.Context, batch.Sample) (batch.Environment, error) {
+			t.Error("started canceled sample")
+			return batch.Environment{}, nil
+		})
+	if !errors.Is(err, context.Canceled) || len(r.Samples) != 2 {
+		t.Fatalf("unexpected result: %+v, %v", r, err)
+	}
+	for _, s := range r.Samples {
+		if s.Status != batch.NotStarted || len(s.Errors) != 0 {
+			t.Fatalf("counted unstarted sample as a preparation failure: %+v", s)
+		}
+	}
+}
+
 func startParallelBatch(ctx context.Context, prepare batch.Prepare) <-chan parallelResult {
 	suite := lifecycleSuite(eval.OutputEquals("ok"))
 	third := suite.Cases[0]

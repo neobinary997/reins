@@ -37,6 +37,12 @@ func (s *SampleResult) execute(parent context.Context, opts Options, c Case, pre
 		ctx, cancel = context.WithTimeout(parent, opts.Timeout)
 		defer cancel()
 	}
+	task := c.Task
+	task.Metadata = maps.Clone(task.Metadata)
+	sample := Sample{BatchID: opts.ID, Variant: opts.Variant, Round: s.Round, Task: task}
+	if parent.Err() != nil {
+		return nil // Canceled before Prepare: leave the slot not started.
+	}
 	stage := StagePrepare
 	var env Environment
 	defer func() {
@@ -70,9 +76,6 @@ func (s *SampleResult) execute(parent context.Context, opts Options, c Case, pre
 		}
 	}()
 
-	task := c.Task
-	task.Metadata = maps.Clone(task.Metadata)
-	sample := Sample{BatchID: opts.ID, Variant: opts.Variant, Round: s.Round, Task: task}
 	if ctx.Err() != nil {
 		return nil
 	}

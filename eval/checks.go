@@ -28,10 +28,21 @@ func InputTokenLimit(limit int64) Check {
 		if limit < 0 {
 			return Verdict{}, errors.New("eval: negative token budget")
 		}
-		usage := in.Trace.Summary().Usage
-		if usage.InputTokens > limit {
-			return Verdict{Status: Fail, Reason: fmt.Sprintf("at least %d input tokens exceed limit %d", usage.InputTokens, limit)}, nil
+		// Subtract counts rather than comparing a potentially saturated sum.
+		remaining := limit
+		for _, step := range in.Trace.Steps {
+			for _, attempt := range step.ModelCall.Attempts {
+				n := attempt.InputTokens
+				if n == nil || *n < 0 {
+					continue
+				}
+				if *n > remaining {
+					return Verdict{Status: Fail, Reason: fmt.Sprintf("known input usage exceeds limit %d", limit)}, nil
+				}
+				remaining -= *n
+			}
 		}
+		usage := in.Trace.Summary().Usage
 		if !usage.InputComplete {
 			return Verdict{Status: InsufficientEvidence, Reason: "input token usage is incomplete"}, nil
 		}

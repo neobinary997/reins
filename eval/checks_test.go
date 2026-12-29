@@ -3,6 +3,7 @@ package eval_test
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -68,5 +69,16 @@ func TestHistoricalTrace(t *testing.T) {
 		if result.Status != eval.InsufficientEvidence {
 			t.Fatalf("invented evidence: %+v", result)
 		}
+	}
+}
+
+func TestTokenBudgetOverflow(t *testing.T) {
+	in := savedInput()
+	max := int64(math.MaxInt64)
+	call := &in.Trace.Steps[0].ModelCall
+	call.Attempts = append(call.Attempts, trace.Attempt{InputTokens: &max})
+	report, err := eval.Evaluate(context.Background(), in, eval.InputTokenLimit(max))
+	if err != nil || len(report.Results) != 1 || report.Results[0].Status != eval.Fail {
+		t.Fatalf("overflow must exceed the largest budget: %+v %v", report, err)
 	}
 }

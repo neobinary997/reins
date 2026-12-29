@@ -4,23 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/neobinary997/reins/trace"
 )
-
-// Attempt describes one provider request in chronological order. Adapters
-// supply the actual times and identifiers, leaving unobserved values unset.
-// Nil token counts mean unknown. Err describes this attempt, not the whole call.
-type Attempt struct {
-	Provider     string
-	Model        string
-	StartedAt    time.Time
-	EndedAt      time.Time
-	InputTokens  *int64
-	OutputTokens *int64
-	Err          error
-}
 
 func recordAttempts(parent string, reports []Attempt) []trace.Attempt {
 	var attempts []trace.Attempt

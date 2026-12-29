@@ -151,7 +151,7 @@ func (x *execution) generate(ctx context.Context, req Request, step *trace.Step)
 	reason := trace.Completed
 	// A complete reply can arrive concurrently with cancellation. Accept it
 	// before stopping so its tool requests can be paired without dispatch.
-	accepted := err == nil && reply.valid()
+	accepted := err == nil && validReply(reply)
 	switch {
 	case !accepted && ctx.Err() != nil:
 		reason, err = trace.ContextCanceled, cancellationError(ctx, err)
@@ -189,7 +189,7 @@ func cancellationError(ctx context.Context, err error) error {
 }
 
 // Validate the whole batch before any tool can produce side effects.
-func (reply Reply) valid() bool {
+func validReply(reply Reply) bool {
 	if len(reply.Calls) == 0 {
 		return reply.FinishReason == FinishStop
 	}

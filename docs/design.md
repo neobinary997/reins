@@ -20,14 +20,15 @@
 
 | 位置 | 职责 | 模块内直接依赖 |
 | --- | --- | --- |
-| 根包 `reins` | Agent、模型与工具契约、执行循环、会话 | `trace` |
+| 根包 `reins` | Agent、工具执行、执行循环、会话 | `model`、`trace` |
+| `model` | 模型请求、回复、消息、工具调用与请求尝试 | `trace` |
 | `trace` | 执行记录、快照和用量汇总 | 无 |
 | `eval` | 离线检查和外部证据 | `trace` |
-| `providers/openai` | [OpenAI Chat Completions 适配器](execution.md#openai-适配器) | `reins` |
+| `providers/openai` | [OpenAI Chat Completions 适配器](execution.md#openai-适配器) | `model` |
 
-根包按执行流程分文件。`agent.go` 定义入口和消息，`run.go` 推进循环，`tool.go` 调度工具，`attempt.go`、`event.go` 和 `capture.go` 记录执行过程，`session.go` 和 `history.go` 处理续接。工具调度、采集和事件共享单次运行的私有状态。测试和可运行的 Go 示例就近放在对应包中。
+根包通过类型别名保留 `reins.Model`、`reins.Request`、`reins.ToolCall` 等写法。适配器只需依赖 [`model`](../model/model.go)，无需引入执行循环。原有调用代码和 JSON 字段保持兼容。通过反射读取这些类型的定义包路径时，得到的是 `github.com/neobinary997/reins/model`。
 
-新增厂商适配器放在 `providers/<name>` 下，返回 `reins.Model`。具体应用的文件工具、测试命令和项目快照由示例应用管理，后续 Coding Agent 示例放在 `examples/` 下。
+新增厂商适配器放在 `providers/<name>` 下，返回 `model.Model`。具体应用的文件工具、测试命令和项目快照由示例应用管理，后续 Coding Agent 示例放在 `examples/` 下。
 
 ## 执行模型
 

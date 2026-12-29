@@ -10,13 +10,6 @@ import (
 	"github.com/neobinary997/reins/trace"
 )
 
-// ToolDefinition describes a tool to the model. Parameters is an optional JSON schema.
-type ToolDefinition struct {
-	Name        string
-	Description string
-	Parameters  json.RawMessage
-}
-
 // Tool pairs a model-visible definition with an application callback.
 // Execute validates the arguments against its own requirements. Its returned
 // content is visible to the model, including on failure. Raw errors are not.
@@ -49,24 +42,6 @@ func cloneDefinitions(defs []ToolDefinition) []ToolDefinition {
 		out[i].Parameters = slices.Clone(out[i].Parameters)
 	}
 	return out
-}
-
-// ToolCall is a model request with a unique ID within its reply.
-type ToolCall struct {
-	ID        string
-	Name      string
-	Arguments json.RawMessage
-}
-
-// ToolResult pairs a response with its request. ErrorKind is empty on success.
-type ToolResult struct {
-	CallID    string
-	Content   string
-	ErrorKind string
-	// Source identifies the tool or the loop that supplied this result.
-	Source string `json:",omitempty"`
-	// InterruptedBy explains an unstarted call or an uncertain outcome.
-	InterruptedBy trace.StopReason `json:",omitempty"`
 }
 
 func cloneCalls(calls []ToolCall) []ToolCall {

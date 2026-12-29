@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/model"
 )
 
 type message struct {
@@ -37,27 +37,27 @@ type definition struct {
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 
-func encodeRequest(model string, input reins.Request) ([]byte, error) {
+func encodeRequest(name string, input model.Request) ([]byte, error) {
 	req := struct {
 		Model    string    `json:"model"`
 		Messages []message `json:"messages"`
 		Tools    []tool    `json:"tools,omitempty"`
-	}{Model: model}
+	}{Model: name}
 	if input.System != "" {
 		req.Messages = append(req.Messages, message{Role: "system", Content: input.System})
 	}
 	for _, m := range input.Messages {
 		msg := message{Role: string(m.Role), Content: m.Text}
 		switch m.Role {
-		case reins.RoleUser:
-		case reins.RoleAssistant:
+		case model.RoleUser:
+		case model.RoleAssistant:
 			for _, c := range m.Calls {
 				msg.ToolCalls = append(msg.ToolCalls, toolCall{
 					ID: c.ID, Type: "function",
 					Function: functionCall{Name: c.Name, Arguments: string(c.Arguments)},
 				})
 			}
-		case reins.RoleTool:
+		case model.RoleTool:
 			if m.Result == nil {
 				return nil, errors.New("openai: missing tool result")
 			}
@@ -97,32 +97,32 @@ type completion struct {
 
 // Leave invalid completions unfinished so the loop rejects the entire batch.
 // Argument strings are passed through for the loop's per-tool validation.
-func (c completion) reply() reins.Reply {
+func (c completion) reply() model.Reply {
 	if len(c.Choices) != 1 {
-		return reins.Reply{}
+		return model.Reply{}
 	}
 	choice := c.Choices[0]
 	m := choice.Message
 	if m.Role != "assistant" {
-		return reins.Reply{}
+		return model.Reply{}
 	}
-	reply := reins.Reply{FinishReason: choice.FinishReason}
+	reply := model.Reply{FinishReason: choice.FinishReason}
 	if m.Content != nil {
 		reply.Text = *m.Content
 	}
 	if m.Refusal != "" {
 		if len(m.ToolCalls) != 0 {
-			return reins.Reply{}
+			return model.Reply{}
 		}
 		reply.Text = m.Refusal
-	} else if m.Content == nil && choice.FinishReason == reins.FinishStop {
-		return reins.Reply{}
+	} else if m.Content == nil && choice.FinishReason == model.FinishStop {
+		return model.Reply{}
 	}
 	for _, call := range m.ToolCalls {
 		if call.Type != "function" || call.Function.Name == "" {
-			return reins.Reply{}
+			return model.Reply{}
 		}
-		reply.Calls = append(reply.Calls, reins.ToolCall{
+		reply.Calls = append(reply.Calls, model.ToolCall{
 			ID: call.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments),
 		})
 	}

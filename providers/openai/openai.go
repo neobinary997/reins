@@ -1,4 +1,4 @@
-// Package openai adapts non-streaming OpenAI Chat Completions to reins.Model.
+// Package openai adapts non-streaming OpenAI Chat Completions to model.Model.
 package openai
 
 import (
@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neobinary997/reins"
+	"github.com/neobinary997/reins/model"
 )
 
 // Config identifies a model and its Chat Completions endpoint.
@@ -40,21 +40,21 @@ func (e *HTTPError) Error() string {
 
 // New creates a reusable model. It requires an explicit model name and API key,
 // performs no network I/O and does not automatically retry failed requests.
-func New(cfg Config) (reins.Model, error) {
+func New(cfg Config) (model.Model, error) {
 	if strings.TrimSpace(cfg.Model) == "" || strings.TrimSpace(cfg.APIKey) == "" {
-		return reins.Model{}, errors.New("openai: model and API key are required")
+		return model.Model{}, errors.New("openai: model and API key are required")
 	}
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = "https://api.openai.com/v1"
 	}
 	base, err := url.Parse(cfg.BaseURL)
 	if err != nil || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
-		return reins.Model{}, errors.New("openai: invalid base URL")
+		return model.Model{}, errors.New("openai: invalid base URL")
 	}
 	host := base.Hostname()
 	local := host == "localhost" || net.ParseIP(host).IsLoopback()
 	if base.Scheme != "https" && !(base.Scheme == "http" && local) {
-		return reins.Model{}, errors.New("openai: base URL requires HTTPS outside loopback")
+		return model.Model{}, errors.New("openai: base URL requires HTTPS outside loopback")
 	}
 	provider := host
 	if host == "api.openai.com" {
@@ -72,7 +72,7 @@ func New(cfg Config) (reins.Model, error) {
 		model:    cfg.Model,
 		provider: provider,
 	}
-	return reins.Model{Name: cfg.Model, Generate: api.generate}, nil
+	return model.Model{Name: cfg.Model, Generate: api.generate}, nil
 }
 
 type adapter struct {
@@ -83,22 +83,22 @@ type adapter struct {
 	provider string
 }
 
-func (a adapter) generate(ctx context.Context, input reins.Request) (reins.Reply, error) {
+func (a adapter) generate(ctx context.Context, input model.Request) (model.Reply, error) {
 	body, err := encodeRequest(a.model, input)
 	if err != nil {
-		return reins.Reply{}, err
+		return model.Reply{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return reins.Reply{}, err
+		return model.Reply{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+a.key)
 	req.Header.Set("Content-Type", "application/json")
 	if err := ctx.Err(); err != nil {
-		return reins.Reply{}, err
+		return model.Reply{}, err
 	}
 
-	attempt := reins.Attempt{Provider: a.provider, Model: a.model, StartedAt: time.Now()}
+	attempt := model.Attempt{Provider: a.provider, Model: a.model, StartedAt: time.Now()}
 	result, err := a.complete(req)
 	attempt.EndedAt, attempt.Err = time.Now(), err
 	if result.Model != "" {
@@ -106,7 +106,7 @@ func (a adapter) generate(ctx context.Context, input reins.Request) (reins.Reply
 	}
 	attempt.InputTokens, attempt.OutputTokens = result.Usage.Prompt, result.Usage.Completion
 	reply := result.reply()
-	reply.Attempts = []reins.Attempt{attempt}
+	reply.Attempts = []model.Attempt{attempt}
 	return reply, err
 }
 

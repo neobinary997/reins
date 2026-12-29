@@ -39,10 +39,10 @@ go test -count=1 -run '^TestBatch(CodingAgent|SharedProjectDetectsResidue)$' -v 
 
 ### 上下文压缩对比
 
-[上下文实验](../../docs/context-compression.md)给同一个项目增加 8 KiB 注释，分别测量 CSV 修复和只读追问。省略旧文件内容可能让模型重新读取文件，需要把后续请求也计入整次任务的用量。运行下面的命令可离线复现这两条路径。
+[上下文实验](../../docs/context-compression.md)比较完整保留、按批次裁剪和只在文件改写后裁剪三种策略。三个任务分别验证 CSV 修复、只读追问和改写前后对照。最后一项特意要求还原旧文件里的记录，离线测试应检出两种裁剪策略都丢失了这条记录。
 
 ```sh
-go test -count=1 -v -run '^Test(OmitOldReads|ContextCompression)$' ./examples/coding
+go test -count=1 -v -run '^Test(OmitOldReads|OmitReplacedReads|ContextCompression)$' ./examples/coding
 ```
 
 使用百炼的步骤和请求上限见[复测方法](../../docs/context-compression.md#复测方法)。

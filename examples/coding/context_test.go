@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +20,41 @@ import (
 // The loop gives Generate an isolated snapshot. Keep the latest tool batch
 // intact and match IDs only within the assistant message that issued them.
 func omitOldReads(messages []reins.Message) int {
+	return omitReads(messages, len(messages), false)
+}
+
+func successfulResult(r *reins.ToolResult) bool {
+	return r != nil && r.Source == "tool" && r.ErrorKind == "" && r.InterruptedBy == ""
+}
+
+// write_file replaces only parser.go in this project. The latest write must
+// still carry its full argument and its own positive acknowledgement.
+func omitReplacedReads(messages []reins.Message) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		calls := messages[i].Calls
+		for j := len(calls) - 1; j >= 0; j-- {
+			c := calls[j]
+			if c.Name != "write_file" {
+				continue
+			}
+			var args map[string]string
+			if json.Unmarshal(c.Arguments, &args) != nil || len(args) != 1 ||
+				args["content"] == "" || args["content"] == "[omitted]" {
+				return 0
+			}
+			for k := i + 1; k < len(messages) && messages[k].Role == reins.RoleTool; k++ {
+				r := messages[k].Result
+				if successfulResult(r) && r.CallID == c.ID && r.Content == "Updated parser.go" {
+					return omitReads(messages, k, true)
+				}
+			}
+			return 0
+		}
+	}
+	return 0
+}
+
+func omitReads(messages []reins.Message, before int, parserOnly bool) int {
 	last := -1
 	for i, m := range messages {
 		if len(m.Calls) > 0 {
@@ -30,18 +64,24 @@ func omitOldReads(messages []reins.Message) int {
 	var calls []reins.ToolCall
 	omitted := 0
 	for i, m := range messages {
-		if i >= last {
+		if i >= last || i >= before {
 			break
 		}
 		if len(m.Calls) > 0 {
 			calls = m.Calls
 		}
 		r := m.Result
-		if r == nil || r.Source != "tool" || r.ErrorKind != "" || r.InterruptedBy != "" || len(r.Content) <= 1024 {
+		if !successfulResult(r) || len(r.Content) <= 1024 {
 			continue
 		}
 		for _, c := range calls {
 			if c.ID == r.CallID && c.Name == "read_file" {
+				if parserOnly {
+					var args map[string]string
+					if json.Unmarshal(c.Arguments, &args) != nil || len(args) != 1 || args["path"] != "parser.go" {
+						break
+					}
+				}
 				r.Content = "[omitted]"
 				omitted++
 				break
@@ -86,33 +126,52 @@ func TestOmitOldReads(t *testing.T) {
 const lookupTask = "Give the exact Go doc comment for ParseLine (omit the // prefix), then a newline and the public test function name without parentheses. No Markdown or other text. You may reread files if needed."
 const lookupAnswer = "ParseLine parses one CSV record. An empty line returns a non-nil empty slice and no error.\nTestCSV"
 
-// Both variants resume the same two completed file reads. Only the follow-up
-// counts towards the measured run. No write or execution tools are available.
-func lookupRun(ctx context.Context, p project, m reins.Model, input string) (trace.Run, error) {
-	var read reins.Tool
+const revisionTask = "Report the CSV examples from the // Example: comments in parser.go before and after the rewrite. Return only the two exact CSV records in chronological order, one per line, without the comment prefix or markdown. If a record is unavailable use UNKNOWN for that line."
+const revisionAnswer = `client-731,"Lan, Jun"
+client-409,"Lo, Ari"`
+
+// Seed both follow-ups with actual tool results from the isolated project.
+// The measured run can read the current files but cannot undo the rewrite.
+func lookupRun(ctx context.Context, p project, m reins.Model, task eval.Case) (trace.Run, error) {
+	tools := make(map[string]reins.Tool)
 	for _, tool := range p.tools(nil) {
-		if tool.Definition.Name == "read_file" {
-			read = tool
-		}
+		tools[tool.Definition.Name] = tool
 	}
-	agent, err := reins.New(m, read)
+	agent, err := reins.New(m, tools["read_file"])
 	if err != nil {
 		return trace.Run{}, err
 	}
 	history := []reins.Message{{Role: reins.RoleUser, Text: "Read parser.go and parser_test.go for my next question."}}
-	for i, path := range []string{"parser.go", "parser_test.go"} {
-		args, _ := json.Marshal(map[string]string{"path": path})
-		id := fmt.Sprintf("call_%d", i+1)
-		body, err := read.Execute(ctx, args)
+	seed := func(id, name, key, value string) error {
+		args, _ := json.Marshal(map[string]string{key: value})
+		body, err := tools[name].Execute(ctx, args)
+		if err != nil {
+			return err
+		}
+		history = append(history,
+			reins.Message{Role: reins.RoleAssistant, Calls: []reins.ToolCall{{ID: id, Name: name, Arguments: args}}},
+			reins.Message{Role: reins.RoleTool, Result: &reins.ToolResult{CallID: id, Source: "tool", Content: body}})
+		return nil
+	}
+	if err := seed("call_1", "read_file", "path", "parser.go"); err != nil {
+		return trace.Run{}, err
+	}
+	done := "I've read both files."
+	if task.ID == "revision" {
+		history[0].Text = "Read parser.go, fix the CSV parser and update the example."
+		fixed, err := fixture.ReadFile("testdata/fixed.go")
 		if err != nil {
 			return trace.Run{}, err
 		}
-		history = append(history,
-			reins.Message{Role: reins.RoleAssistant, Calls: []reins.ToolCall{{ID: id, Name: "read_file", Arguments: args}}},
-			reins.Message{Role: reins.RoleTool, Result: &reins.ToolResult{CallID: id, Source: "tool", Content: body}})
+		if err := seed("call_2", "write_file", "content", string(fixed)+`// Example: client-409,"Lo, Ari"`+"\n"); err != nil {
+			return trace.Run{}, err
+		}
+		done = "I've updated parser.go."
+	} else if err := seed("call_2", "read_file", "path", "parser_test.go"); err != nil {
+		return trace.Run{}, err
 	}
-	history = append(history, reins.Message{Role: reins.RoleAssistant, Text: "I've read both files."})
-	result, err := agent.RunWith(ctx, input, reins.RunOptions{
+	history = append(history, reins.Message{Role: reins.RoleAssistant, Text: done})
+	result, err := agent.RunWith(ctx, task.Input, reins.RunOptions{
 		History: history, MaxSteps: 3,
 		Capture: func(_ context.Context, item reins.CaptureItem) trace.Content {
 			if item.Kind == reins.FinalOutput {
@@ -147,12 +206,30 @@ func scriptedLookup(_ context.Context, req reins.Request) (reins.Reply, error) {
 	return reins.Reply{FinishReason: reins.FinishStop, Text: doc + "\n" + name}, nil
 }
 
-func TestContextCompression(t *testing.T) {
-	compareContext(t, nil, false)
+func scriptedRevision(_ context.Context, req reins.Request) (reins.Reply, error) {
+	example := func(src string) string {
+		if _, text, ok := strings.Cut(src, "// Example: "); ok {
+			line, _, _ := strings.Cut(text, "\n")
+			return line
+		}
+		return "UNKNOWN"
+	}
+	var args map[string]string
+	if err := json.Unmarshal(req.Messages[3].Calls[0].Arguments, &args); err != nil {
+		return reins.Reply{}, err
+	}
+	before := example(req.Messages[2].Result.Content)
+	after := example(args["content"])
+	return reins.Reply{FinishReason: reins.FinishStop, Text: before + "\n" + after}, nil
 }
 
-// Explicit opt-in only. Each order runs four fresh samples with at most
-// 2*(8+3) non-retried requests. Never pass the API key to the Docker CLI.
+var contextVariants = []string{"full", "compact", "replaced"}
+
+func TestContextCompression(t *testing.T) {
+	compareContext(t, nil, 0)
+}
+
+// Each order runs nine fresh samples with at most 3*(8+3+3) requests.
 func TestLiveContextCompression(t *testing.T) {
 	if os.Getenv("REINS_TEST_CONTEXT_LIVE") != "1" {
 		t.Skip("requires explicit opt-in, Docker and model credentials")
@@ -167,8 +244,10 @@ func TestLiveContextCompression(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("model=%s", m.Name)
-	if t.Run("full-first", func(t *testing.T) { compareContext(t, &m, false) }) {
-		t.Run("compact-first", func(t *testing.T) { compareContext(t, &m, true) })
+	for i, first := range contextVariants {
+		if !t.Run(first+"-first", func(t *testing.T) { compareContext(t, &m, i) }) {
+			break
+		}
 	}
 }
 
@@ -183,12 +262,13 @@ func contextSuite(live *reins.Model) batch.Suite {
 		}
 		return eval.Verdict{Status: status, Reason: "stop reason: " + string(in.Trace.StopReason)}, nil
 	}}
-	suite := batch.Suite{Revision: "context-v1-scripted", Cases: []batch.Case{
+	suite := batch.Suite{Revision: "context-v2-scripted", Cases: []batch.Case{
 		{Task: eval.Case{ID: "csv", Input: task}, Checks: append(csvChecks(), completed), Required: []string{"completed", "TestCSV", "TestCompatibility"}},
 		{Task: eval.Case{ID: "lookup", Input: lookupTask}, Checks: []eval.Check{eval.OutputEquals(lookupAnswer), completed}, Required: []string{"completed", "output_equals"}},
+		{Task: eval.Case{ID: "revision", Input: revisionTask}, Checks: []eval.Check{eval.OutputEquals(revisionAnswer), completed}, Required: []string{"completed", "output_equals"}},
 	}}
 	if live != nil {
-		suite.Revision = "context-v1-docker-" + live.Name
+		suite.Revision = "context-v2-docker-" + live.Name
 	}
 	return suite
 }
@@ -208,14 +288,20 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 		if err != nil {
 			return env, err
 		}
+		if s.Task.ID == "revision" {
+			src = append(src, `// Example: client-731,"Lan, Jun"`+"\n"...)
+		}
 		padding := "//" + strings.Repeat("x", 8189) + "\n"
 		if err := os.WriteFile(filepath.Join(p.dir, "parser.go"), append(src, padding...), 0644); err != nil {
 			return env, err
 		}
 		m := scripted("fixed.go")
-		if s.Task.ID == "lookup" {
+		switch s.Task.ID {
+		case "lookup":
 			m = reins.Model{Name: "scripted-lookup", Generate: scriptedLookup}
-		} else {
+		case "revision":
+			m = reins.Model{Name: "scripted-revision", Generate: scriptedRevision}
+		case "csv":
 			env.Collect = func(ctx context.Context, id string) ([]eval.Evidence, error) { return collectCSV(ctx, p, id) }
 			if live != nil {
 				if dir, err := os.UserCacheDir(); err == nil {
@@ -230,8 +316,11 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 		var sizes, edits []int
 		m.Generate = func(ctx context.Context, req reins.Request) (reins.Reply, error) {
 			n := 0
-			if s.Variant == "compact" {
+			switch s.Variant {
+			case "compact":
 				n = omitOldReads(req.Messages)
+			case "replaced":
+				n = omitReplacedReads(req.Messages)
 			}
 			data, err := json.Marshal(req)
 			if err != nil {
@@ -243,8 +332,8 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 		env.Run = func(ctx context.Context) (trace.Run, error) {
 			var r trace.Run
 			var err error
-			if s.Task.ID == "lookup" {
-				r, err = lookupRun(ctx, p, m, s.Task.Input)
+			if s.Task.ID != "csv" {
+				r, err = lookupRun(ctx, p, m, s.Task)
 			} else {
 				r, err = runCSV(ctx, p, m, s.Task.Input)
 			}
@@ -253,13 +342,24 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 			if err != nil && live != nil {
 				stop(err)
 			}
-			if live == nil && s.Variant == "compact" {
-				want := []int{0, 0, 1, 1}
-				if s.Task.ID == "lookup" {
-					want = []int{1, 1}
+			if live == nil {
+				var want []int
+				switch s.Task.ID {
+				case "csv":
+					want = []int{0, 0, 1, 1}
+				case "lookup":
+					want = []int{0}
+					if s.Variant == "compact" {
+						want = []int{1, 1}
+					}
+				case "revision":
+					want = []int{1}
+				}
+				if s.Variant == "full" {
+					clear(want)
 				}
 				if !slices.Equal(edits, want) {
-					t.Errorf("%s omissions=%v, want %v", s.Task.ID, edits, want)
+					t.Errorf("%s %s omissions=%v, want %v", s.Variant, s.Task.ID, edits, want)
 				}
 			}
 			return r, err
@@ -293,7 +393,7 @@ func logContextSamples(t *testing.T, r batch.Result) {
 	}
 }
 
-func compareContext(t *testing.T, live *reins.Model, reverse bool) {
+func compareContext(t *testing.T, live *reins.Model, first int) {
 	t.Helper()
 	deadline, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -314,24 +414,47 @@ func compareContext(t *testing.T, live *reins.Model, reverse bool) {
 		logContextSamples(t, r)
 		return r
 	}
-	var base, candidate batch.Result
-	if reverse {
-		candidate, base = run("compact"), run("full")
-	} else {
-		base, candidate = run("full"), run("compact")
+	results := make(map[string]batch.Result)
+	for i := range contextVariants {
+		variant := contextVariants[(first+i)%len(contextVariants)]
+		results[variant] = run(variant)
 	}
-	diff, err := batch.Compare(base, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("paired=%+v", diff.Totals)
-	for _, c := range diff.Cases {
-		inputs := c.Metrics.InputTokens
-		if inputs.Pairs > 0 {
-			t.Logf("%s input_tokens full=%.0f compact=%.0f delta=%+.0f", c.CaseID, *inputs.BaselineMean, *inputs.CandidateMean, *inputs.Delta)
+	for i, a := range contextVariants {
+		for _, b := range contextVariants[i+1:] {
+			diff, err := batch.Compare(results[a], results[b])
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%s vs %s paired=%+v", a, b, diff.Totals)
+			for _, c := range diff.Cases {
+				inputs := c.Metrics.InputTokens
+				if inputs.Pairs > 0 {
+					t.Logf("%s input_tokens %s=%.0f %s=%.0f delta=%+.0f", c.CaseID, a, *inputs.BaselineMean, b, *inputs.CandidateMean, *inputs.Delta)
+				}
+			}
 		}
 	}
-	if live == nil && (diff.Totals.BothPassed != 2 || base.Samples[1].Report.Summary.ToolsStarted != 0 || candidate.Samples[1].Report.Summary.ToolsStarted != 1) {
-		t.Fatal("expected both tasks to pass with one extra file read for compact lookup")
+	if live != nil {
+		return
+	}
+	for variant, result := range results {
+		for _, s := range result.Samples {
+			want := eval.CasePassed
+			if s.CaseID == "revision" && variant != "full" {
+				want = eval.CaseFailed
+			}
+			if s.Outcome != want || s.StopReason != trace.Completed {
+				t.Errorf("%s %s: stop=%s outcome=%s, want completed %s", variant, s.CaseID, s.StopReason, s.Outcome, want)
+			}
+			if s.CaseID == "lookup" {
+				reads := 0
+				if variant == "compact" {
+					reads = 1
+				}
+				if got := s.Report.Summary.ToolsStarted; got != reads {
+					t.Errorf("%s lookup: %d rereads, want %d", variant, got, reads)
+				}
+			}
+		}
 	}
 }

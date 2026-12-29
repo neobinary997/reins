@@ -66,6 +66,9 @@ func (p project) tools(abort context.CancelCauseFunc) []reins.Tool {
 		tool("run_tests", "Run the public Go tests.", `{"type":"object","properties":{},"additionalProperties":false}`, func(ctx context.Context, _ string) (string, error) {
 			out, err := p.test(ctx, false)
 			if err != nil {
+				if ctx.Err() != nil {
+					return "", ctx.Err()
+				}
 				if kind := failureKind(out); kind != "" {
 					return fmt.Sprintf("%s. %.3000s", kind, out), err
 				}
@@ -95,7 +98,10 @@ func failureKind(raw string) string {
 		if event.Action == "build-fail" || event.FailedBuild != "" {
 			return "Build failed"
 		}
-		if event.Package == "example.org/csvfix" && event.Action == "fail" && event.Test != "" {
+		if event.Package == "example.org/csvfix" && event.Action == "fail" {
+			if event.Test == "" {
+				return "Test process failed"
+			}
 			return "Tests failed"
 		}
 	}

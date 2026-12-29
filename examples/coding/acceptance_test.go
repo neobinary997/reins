@@ -170,18 +170,40 @@ func TestPublicTestFeedback(t *testing.T) {
 		if tool.Definition.Name != "run_tests" {
 			continue
 		}
-		for _, want := range []string{"Tests failed.", "Build failed."} {
-			if want == "Build failed." {
-				if err := os.WriteFile(p.dir+"/parser.go", []byte("package csvfix\n"), 0644); err != nil {
+		for _, tc := range []struct{ source, want string }{
+			{"", "Tests failed."},
+			{"package csvfix\n", "Build failed."},
+			{"package csvfix\nfunc init(){panic(\"fixture\")}\nfunc ParseLine(string)([]string,error){return nil,nil}\n", "Test process failed."},
+		} {
+			if tc.source != "" {
+				if err := os.WriteFile(p.dir+"/parser.go", []byte(tc.source), 0644); err != nil {
 					t.Fatal(err)
 				}
 			}
 			out, err := tool.Execute(ctx, json.RawMessage("{}"))
-			if err == nil || ctx.Err() != nil || !strings.HasPrefix(out, want) {
-				t.Fatalf("want recoverable %s, got %q, %v, context=%v", want, out, err, ctx.Err())
+			if err == nil || ctx.Err() != nil || !strings.HasPrefix(out, tc.want) {
+				t.Fatalf("want recoverable %s, got %q, %v, context=%v", tc.want, out, err, ctx.Err())
 			}
 		}
 		return
+	}
+	t.Fatal("missing run_tests")
+}
+
+func TestCanceledTestCommand(t *testing.T) {
+	p, err := prepare(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tool := range p.tools(func(error) { t.Fatal("caller cancellation reported as runner failure") }) {
+		if tool.Definition.Name == "run_tests" {
+			if _, err := tool.Execute(ctx, json.RawMessage("{}")); err != context.Canceled {
+				t.Fatalf("unexpected cancellation: %v", err)
+			}
+			return
+		}
 	}
 	t.Fatal("missing run_tests")
 }

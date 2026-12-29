@@ -79,7 +79,7 @@ func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Res
 		x.emit(ctx, StepStarted, step.ID, step.Record, "", "")
 		reply, reason, err := x.generate(ctx, req, &step)
 		if err == nil {
-			calls := cloneCalls(reply.Calls)
+			calls := reply.Calls
 			result.Messages = append(result.Messages, Message{Role: RoleAssistant, Text: reply.Text, Calls: calls})
 			if len(calls) == 0 {
 				result.Output = reply.Text
@@ -120,6 +120,8 @@ func (x *execution) generate(ctx context.Context, req Request, step *trace.Step)
 	}
 	call.StartedAt = time.Now()
 	reply, err := x.agent.model.Generate(ctx, snapshot)
+	// Take ownership before capture or event callbacks can reuse adapter buffers.
+	reply.Calls = cloneCalls(reply.Calls)
 	modelErr := err
 	call.Attempts = recordAttempts(call.ID, reply.Attempts)
 	switch reply.FinishReason {

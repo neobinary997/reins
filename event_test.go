@@ -74,3 +74,25 @@ func TestObserverCancelsBeforeModel(t *testing.T) {
 		t.Fatalf("unexpected model dispatch: %+v, %v", result, err)
 	}
 }
+
+func TestObserverCannotRewriteAcceptedCalls(t *testing.T) {
+	calls := []reins.ToolCall{{ID: "initial", Name: "read", Arguments: json.RawMessage("{}")}}
+	model := reins.Model{Name: "script", Generate: func(context.Context, reins.Request) (reins.Reply, error) {
+		return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: calls}, nil
+	}}
+	agent, err := reins.New(model, reins.Tool{Definition: reins.ToolDefinition{Name: "read"}, Execute: func(context.Context, json.RawMessage) (string, error) {
+		return "ok", nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := agent.RunWith(context.Background(), "input", reins.RunOptions{MaxSteps: 1, Observe: func(_ context.Context, e reins.Event) {
+		if e.Kind == reins.ModelFinished {
+			calls[0].ID = ""
+			calls[0].Arguments[0] = 'X'
+		}
+	}})
+	if err != nil || result.Trace.Summary().ToolsStarted != 1 || result.Messages[2].Result.CallID != "initial" {
+		t.Fatalf("adapter buffer changed accepted call: %+v, %v", result, err)
+	}
+}

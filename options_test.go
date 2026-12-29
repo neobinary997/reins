@@ -46,3 +46,46 @@ func TestRunBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestConcurrentRunInstructions(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	model := reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+		if len(req.Messages) == 1 {
+			if req.System != "private "+req.Messages[0].Text {
+				t.Error("missing first-turn instructions")
+			}
+			entered <- struct{}{}
+			<-release
+			return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{{ID: "a", Name: "missing", Arguments: json.RawMessage("{}")}}}, nil
+		}
+		if len(req.Messages) != 3 || req.System != "private "+req.Messages[0].Text {
+			t.Errorf("unexpected second request: %+v", req)
+		}
+		return reins.Reply{FinishReason: reins.FinishStop, Text: req.System}, nil
+	}}
+	agent, err := reins.New(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan reins.Result, 2)
+	for _, input := range []string{"a", "b"} {
+		go func() {
+			result, err := agent.RunWith(context.Background(), input, reins.RunOptions{System: "private " + input})
+			if err != nil {
+				t.Error(err)
+			}
+			results <- result
+		}()
+	}
+	<-entered
+	<-entered
+	close(release)
+	for range 2 {
+		result := <-results
+		if len(result.Messages) != 4 || result.Output != "private "+result.Messages[0].Text {
+			t.Fatalf("mixed runs: %+v", result)
+		}
+		assertPrivate(t, result.Trace)
+	}
+}

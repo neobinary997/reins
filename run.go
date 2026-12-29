@@ -26,6 +26,8 @@ type RunOptions struct {
 	Capture func(context.Context, CaptureItem) trace.Content
 	// Metadata is copied verbatim into the run. Use only non-sensitive labels.
 	Metadata map[string]string
+	// System supplies the instructions for every model request in this run.
+	System string
 }
 
 type execution struct {
@@ -71,7 +73,7 @@ func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Res
 		if err := ctx.Err(); err != nil {
 			return x.finish(ctx, trace.ContextCanceled, err)
 		}
-		req := Request{Messages: result.Messages, Tools: a.definitions}
+		req := Request{Messages: result.Messages, Tools: a.definitions, System: opts.System}
 		step := trace.Step{
 			Record: trace.Record{ID: fmt.Sprintf("%s/%d", id, number), StartedAt: time.Now(), Status: trace.Running},
 			RunID:  id, Number: number,
@@ -110,7 +112,7 @@ func (x *execution) generate(ctx context.Context, req Request, step *trace.Step)
 		StepID: step.ID, Model: x.agent.model.Name,
 		Input: trace.Content{State: trace.NotProduced}, Reply: trace.Content{State: trace.NotProduced},
 	}
-	snapshot := Request{Messages: cloneMessages(req.Messages), Tools: cloneDefinitions(req.Tools)}
+	snapshot := Request{Messages: cloneMessages(req.Messages), Tools: cloneDefinitions(req.Tools), System: req.System}
 	x.emit(ctx, ModelStarting, step.ID, call.Record, call.Model, "")
 	if err := ctx.Err(); err != nil {
 		finishRecord(&call.Record, trace.ContextCanceled)

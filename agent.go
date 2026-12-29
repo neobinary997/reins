@@ -30,6 +30,8 @@ type Message struct {
 type Request struct {
 	Messages []Message
 	Tools    []ToolDefinition
+	// System accompanies each decision without becoming a history entry.
+	System string
 }
 
 // Model adapters normalize provider finish reasons to these values.

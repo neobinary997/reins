@@ -123,3 +123,58 @@ func TestSessionDiscardsInvalidReply(t *testing.T) {
 		t.Fatalf("continuation failed: %+v %v", next, err)
 	}
 }
+
+func TestSessionCancellationAtModelReturn(t *testing.T) {
+	for _, finish := range []string{reins.FinishToolCalls, reins.FinishStop} {
+		t.Run(finish, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			model := reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+				m := req.Messages
+				if len(m) == 1 {
+					reply := reins.Reply{FinishReason: finish, Text: "received"}
+					if finish == reins.FinishToolCalls {
+						for _, id := range []string{"a", "b"} {
+							reply.Calls = append(reply.Calls, reins.ToolCall{ID: id, Name: "write", Arguments: json.RawMessage("{}")})
+						}
+					}
+					cancel()
+					return reply, nil
+				}
+				if m[1].Role != reins.RoleAssistant || m[1].Text != "received" {
+					t.Fatal("lost complete reply")
+				}
+				if finish == reins.FinishToolCalls {
+					if len(m) != 5 {
+						t.Fatalf("missing tool results: %+v", m)
+					}
+					for i, id := range []string{"a", "b"} {
+						v := m[i+2].Result
+						if v == nil || v.CallID != id || v.ErrorKind != "not_executed" || v.InterruptedBy != trace.ContextCanceled {
+							t.Fatalf("bad pairing: %+v", v)
+						}
+					}
+				}
+				return reins.Reply{FinishReason: reins.FinishStop, Text: "ok"}, nil
+			}}
+			agent, err := reins.New(model, reins.Tool{Definition: reins.ToolDefinition{Name: "write"}, Execute: func(context.Context, json.RawMessage) (string, error) {
+				t.Fatal("write after cancellation")
+				return "", nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := agent.NewSession()
+			result, err := s.Run(ctx, "start")
+			if !errors.Is(err, context.Canceled) || result.Trace.StopReason != trace.ContextCanceled || len(result.Messages) < 2 || result.Trace.Summary().ToolsStarted != 0 {
+				t.Fatalf("canceled run: %d messages, %v", len(result.Messages), err)
+			}
+			if finish == reins.FinishStop && result.Output != "received" {
+				t.Fatal("lost final answer")
+			}
+			if _, err := s.Run(context.Background(), "next"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

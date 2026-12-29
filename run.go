@@ -101,6 +101,9 @@ func (a *Agent) run(ctx context.Context, input string, opts RunOptions) (Result,
 			if len(calls) == 0 {
 				result.Output = reply.Text
 				result.Trace.Output = x.capture(ctx, id, FinalOutput, reply.Text)
+				if ctx.Err() != nil {
+					reason, err = trace.ContextCanceled, ctx.Err()
+				}
 			} else {
 				reason, err = x.executeBatch(ctx, calls, &step)
 			}
@@ -146,12 +149,15 @@ func (x *execution) generate(ctx context.Context, req Request, step *trace.Step)
 		call.FinishReason = reply.FinishReason
 	}
 	reason := trace.Completed
+	// A complete reply can arrive concurrently with cancellation. Accept it
+	// before stopping so its tool requests can be paired without dispatch.
+	accepted := err == nil && reply.valid()
 	switch {
-	case ctx.Err() != nil:
+	case !accepted && ctx.Err() != nil:
 		reason, err = trace.ContextCanceled, cancellationError(ctx, err)
 	case err != nil:
 		reason = trace.ModelError
-	case !reply.valid():
+	case !accepted:
 		reason, err = trace.InvalidResponse, ErrInvalidResponse
 	}
 	finishRecord(&call.Record, reason)

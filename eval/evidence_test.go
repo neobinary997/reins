@@ -63,3 +63,36 @@ func TestMissingText(t *testing.T) {
 		}
 	}
 }
+
+func TestConflictingRecordLinks(t *testing.T) {
+	for _, mode := range []string{"run", "model", "attempt", "tool", "ambiguous"} {
+		t.Run(mode, func(t *testing.T) {
+			in := savedInput()
+			step := &in.Trace.Steps[0]
+			step.ID = "step"
+			step.ModelCall.ID = "model"
+			step.ModelCall.Attempts[0].ID = "attempt"
+			step.ToolCalls = []trace.ToolCall{{Record: trace.Record{ID: "tool"}}}
+			in.Evidence = []eval.Evidence{{RunID: in.Trace.ID, RecordID: "tool", Name: "proof"}}
+			switch mode {
+			case "run":
+				step.RunID = "other"
+			case "model":
+				step.ModelCall.StepID = "other"
+			case "attempt":
+				step.ModelCall.Attempts[0].ModelCallID = "other"
+			case "tool":
+				step.ToolCalls[0].StepID = "other"
+			case "ambiguous":
+				step.ToolCalls = append(step.ToolCalls, step.ToolCalls[0])
+			}
+			_, err := eval.Evaluate(context.Background(), in, eval.Check{Name: "test", Evaluate: func(context.Context, eval.Input) (eval.Verdict, error) {
+				t.Fatal("inconsistent trace reached check")
+				return eval.Verdict{}, nil
+			}})
+			if !errors.Is(err, eval.ErrInvalidInput) {
+				t.Fatalf("expected invalid input, got %v", err)
+			}
+		})
+	}
+}

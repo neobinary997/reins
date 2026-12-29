@@ -37,24 +37,41 @@ func (in Input) EvidenceText(name, recordID string) (string, bool) {
 }
 
 func (in Input) validateEvidence() error {
-	if len(in.Evidence) == 0 {
+	// Historical records may omit links, but explicit links must agree with
+	// the enclosing record. Evidence may only refer to a unique ID.
+	ids := make(map[string]int)
+	record := func(id, parent, enclosing string) error {
+		if parent != "" && enclosing != "" && parent != enclosing {
+			return fmt.Errorf("%w: conflicting trace parent ID", ErrInvalidInput)
+		}
+		if id != "" {
+			ids[id]++
+		}
 		return nil
 	}
-	ids := make(map[string]bool)
 	for _, step := range in.Trace.Steps {
-		ids[step.ID] = true
-		ids[step.ModelCall.ID] = true
-		for _, attempt := range step.ModelCall.Attempts {
-			ids[attempt.ID] = true
+		if err := record(step.ID, step.RunID, in.Trace.ID); err != nil {
+			return err
+		}
+		call := step.ModelCall
+		if err := record(call.ID, call.StepID, step.ID); err != nil {
+			return err
+		}
+		for _, attempt := range call.Attempts {
+			if err := record(attempt.ID, attempt.ModelCallID, call.ID); err != nil {
+				return err
+			}
 		}
 		for _, tool := range step.ToolCalls {
-			ids[tool.ID] = true
+			if err := record(tool.ID, tool.StepID, step.ID); err != nil {
+				return err
+			}
 		}
 	}
 	type key struct{ name, recordID string }
 	seen := make(map[key]bool, len(in.Evidence))
 	for i, e := range in.Evidence {
-		if e.RunID != in.Trace.ID || (e.RecordID != "" && !ids[e.RecordID]) {
+		if e.RunID != in.Trace.ID || (e.RecordID != "" && ids[e.RecordID] != 1) {
 			return fmt.Errorf("%w: evidence %d does not match this run or record", ErrInvalidInput, i)
 		}
 		k := key{e.Name, e.RecordID}

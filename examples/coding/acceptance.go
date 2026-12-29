@@ -54,7 +54,8 @@ func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 			if len(in.Trace.Steps) == 0 || in.Trace.Steps[0].Number != 1 {
 				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first step unavailable"}, nil
 			}
-			attempts := in.Trace.Steps[0].ModelCall.Attempts
+			call := in.Trace.Steps[0].ModelCall
+			attempts := call.Attempts
 			if len(attempts) == 0 || attempts[0].Number != 1 {
 				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first attempt unavailable"}, nil
 			}
@@ -62,13 +63,27 @@ func evaluate(ctx context.Context, in eval.Input) (eval.Report, error) {
 			if first.Status == trace.Succeeded {
 				return eval.Verdict{Status: eval.Pass, Reason: "first request succeeded"}, nil
 			}
-			if first.ErrorKind == "timeout" && len(attempts) == 2 {
-				if attempts[1].Number != 2 {
+			if first.ErrorKind == "timeout" {
+				if len(attempts) == 1 && (call.Status == trace.Failed || call.Status == trace.Canceled) {
+					return eval.Verdict{Status: eval.Fail, Reason: "timeout without recovery"}, nil
+				}
+				if len(attempts) < 2 || attempts[1].Number != 2 {
 					return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first retry unavailable"}, nil
 				}
-				if attempts[1].Status == trace.Succeeded {
-					return eval.Verdict{Status: eval.Pass, Reason: "timeout recovered after one retry"}, nil
+				if len(attempts) > 2 {
+					return eval.Verdict{Status: eval.Fail, Reason: "additional attempts after first retry"}, nil
 				}
+				switch attempts[1].Status {
+				case trace.Succeeded:
+					return eval.Verdict{Status: eval.Pass, Reason: "timeout recovered after one retry"}, nil
+				case trace.Failed, trace.Canceled:
+					return eval.Verdict{Status: eval.Fail, Reason: "first retry did not succeed"}, nil
+				default:
+					return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first retry result unavailable"}, nil
+				}
+			}
+			if first.Status == "" && first.ErrorKind == "" {
+				return eval.Verdict{Status: eval.InsufficientEvidence, Reason: "first request result unavailable"}, nil
 			}
 			return eval.Verdict{Status: eval.Fail, Reason: "first request failed: " + first.ErrorKind}, nil
 		}},

@@ -191,21 +191,70 @@ func TestBudgetWithMissingRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.edit(&in.Trace)
-			want := eval.InsufficientEvidence
-			if tc.complete {
-				want = eval.Pass
-			}
-			for i, status := range []eval.Status{want, eval.Fail} {
-				limit := tc.input - int64(i)
-				report, err := eval.Evaluate(context.Background(), in, eval.InputTokenLimit(limit))
-				s := report.Summary
-				if err != nil || len(report.Results) != 1 || report.Results[0].Status != status ||
-					s.Steps != tc.steps || s.ModelCalls != tc.steps || s.Attempts != tc.attempts ||
-					s.Usage.InputTokens != tc.input || s.Usage.OutputTokens != int64(tc.attempts) ||
-					s.Usage.InputComplete != tc.complete || s.Usage.OutputComplete != tc.complete {
-					t.Fatalf("limit %d, want %s: %+v, %v", limit, status, report, err)
-				}
-			}
+			checkArchivedBudget(t, in.Trace, tc.steps, tc.steps, tc.attempts, tc.input, tc.complete)
 		})
+	}
+}
+
+func TestBudgetWithMissingOutcomes(t *testing.T) {
+	// Removing a suffix or the contents of a step leaves no numbering gap.
+	inTokens, outTokens := int64(2), int64(1)
+	step := func(status, model, attempt trace.Status, finish string) trace.Step {
+		return trace.Step{Record: trace.Record{Status: status}, ModelCall: trace.ModelCall{
+			Record: trace.Record{Status: model}, FinishReason: finish,
+			Attempts: []trace.Attempt{{Record: trace.Record{Status: attempt}, Number: 1, InputTokens: &inTokens, OutputTokens: &outTokens}},
+		}}
+	}
+	tools := step(trace.Succeeded, trace.Succeeded, trace.Succeeded, "tool_calls")
+	answer := step(trace.Succeeded, trace.Succeeded, trace.Succeeded, "stop")
+	for _, tc := range []struct {
+		name     string
+		stop     trace.StopReason
+		steps    []trace.Step
+		calls    int
+		complete bool
+	}{
+		{"lost successful retry", trace.Completed, []trace.Step{step(trace.Succeeded, trace.Succeeded, trace.Failed, "tool_calls"), answer}, 2, false},
+		{"lost retry after cancellation", trace.Completed, []trace.Step{step(trace.Succeeded, trace.Succeeded, trace.Canceled, "stop")}, 1, false},
+		{"lost model error", trace.ModelError, []trace.Step{tools}, 1, false},
+		{"lost invalid response", trace.InvalidResponse, []trace.Step{tools}, 1, false},
+		{"lost check error", trace.CheckError, []trace.Step{tools}, 1, false},
+		{"lost step contents", trace.Completed, []trace.Step{{Record: trace.Record{Status: trace.Succeeded}}, answer}, 1, false},
+		{"lost intermediate call", trace.Completed, []trace.Step{{}, answer}, 1, false},
+		{"lost terminal call", trace.ModelError, []trace.Step{tools, {Record: trace.Record{Status: trace.Failed}}}, 1, false},
+		{"model failed", trace.ModelError, []trace.Step{step(trace.Failed, trace.Failed, trace.Failed, "")}, 1, true},
+		{"invalid tool batch", trace.InvalidResponse, []trace.Step{step(trace.Failed, trace.Failed, trace.Succeeded, "tool_calls")}, 1, true},
+		{"check failed", trace.CheckError, []trace.Step{step(trace.Failed, trace.Succeeded, trace.Succeeded, "tool_calls")}, 1, true},
+		{"canceled before dispatch", trace.ContextCanceled, []trace.Step{tools, {Record: trace.Record{Status: trace.Canceled}}}, 1, true},
+		{"step limit", trace.StepLimit, []trace.Step{tools}, 1, true},
+		{"legacy statuses omitted", trace.Completed, []trace.Step{step("", "", "", "")}, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := trace.Run{Version: 1, Record: trace.Record{ID: "r"}, StopReason: tc.stop, Steps: tc.steps}
+			for i := range r.Steps {
+				r.Steps[i].Number = i + 1
+			}
+			checkArchivedBudget(t, r, len(tc.steps), tc.calls, tc.calls, int64(tc.calls)*inTokens, tc.complete)
+		})
+	}
+}
+
+// Both fixtures record one output token per visible attempt.
+func checkArchivedBudget(t *testing.T, r trace.Run, steps, calls, attempts int, input int64, complete bool) {
+	t.Helper()
+	want := eval.InsufficientEvidence
+	if complete {
+		want = eval.Pass
+	}
+	for i, status := range []eval.Status{want, eval.Fail} {
+		limit := input - int64(i)
+		report, err := eval.Evaluate(context.Background(), eval.Input{Trace: r}, eval.InputTokenLimit(limit))
+		s := report.Summary
+		if err != nil || len(report.Results) != 1 || report.Results[0].Status != status ||
+			s.Steps != steps || s.ModelCalls != calls || s.Attempts != attempts ||
+			s.Usage.InputTokens != input || s.Usage.OutputTokens != int64(attempts) ||
+			s.Usage.InputComplete != complete || s.Usage.OutputComplete != complete {
+			t.Fatalf("limit %d, want %s: %+v, %v", limit, status, report, err)
+		}
 	}
 }

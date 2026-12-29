@@ -38,7 +38,12 @@ func (r Run) Summary() Summary {
 	if !r.StartedAt.IsZero() && !r.EndedAt.IsZero() && !r.EndedAt.Before(r.StartedAt) {
 		s.Duration = r.EndedAt.Sub(r.StartedAt)
 	}
-	var missingRecords, lastRequestedTools bool
+	// A final reply can survive cancellation or the loss of all step records.
+	end := r.StopReason
+	if produced(r.Output) {
+		end = Completed
+	}
+	missingRecords := len(r.Steps) == 0 && end.requiresModel()
 	for i, step := range r.Steps {
 		// Older records can omit numbers. Explicit ordinals are one-based.
 		if step.Number != 0 && step.Number != i+1 {
@@ -50,40 +55,70 @@ func (r Run) Summary() Summary {
 				s.ToolsStarted++
 			}
 		}
-		call := step.ModelCall
+		last := i == len(r.Steps)-1
 		if !step.hasModelCall() {
+			// Only a terminal step can be canceled before dispatch.
+			if !last || step.Status == Succeeded || step.Status == Failed || end.requiresModel() {
+				missingRecords = true
+			}
 			continue
 		}
+		call := step.ModelCall
 		s.ModelCalls++
-		lastRequestedTools = len(step.ToolCalls) > 0 || call.FinishReason == "tool_calls"
 		s.Attempts += len(call.Attempts)
-		if len(call.Attempts) == 0 {
+		if len(call.Attempts) == 0 || (last && step.conflictsWithEnd(end)) {
 			missingRecords = true
 		}
+		allFailed := true
 		for j, attempt := range call.Attempts {
 			if attempt.Number != 0 && attempt.Number != j+1 {
 				missingRecords = true
 			}
+			// Absent statuses in old traces do not establish failure.
+			if attempt.Status != Failed && attempt.Status != Canceled {
+				allFailed = false
+			}
 			addTokens(&s.Usage.InputTokens, &s.Usage.InputComplete, attempt.InputTokens)
 			addTokens(&s.Usage.OutputTokens, &s.Usage.OutputComplete, attempt.OutputTokens)
 		}
+		// A successful decision cannot be accounted for by failed attempts alone.
+		if allFailed && (step.acceptedReply() || !last || end.requiresReply()) {
+			missingRecords = true
+		}
 	}
-	// A final answer requires a separate decision after any tool batch.
-	// Preserve visible counts even if that decision or all calls are missing.
-	finalAnswer := produced(r.Output) || r.StopReason == Completed
-	if missingRecords || (s.ModelCalls == 0 && r.StopReason.requiresModel()) ||
-		(finalAnswer && (s.ModelCalls == 0 || lastRequestedTools)) {
+	if missingRecords {
 		s.Usage.InputComplete, s.Usage.OutputComplete = false, false
 	}
 	return s
 }
 
-func (reason StopReason) requiresModel() bool {
-	switch reason {
-	case Completed, ModelError, InvalidResponse, StepLimit, CheckError:
-		return true
+func (step *Step) acceptedReply() bool {
+	return step.Status == Succeeded || step.ModelCall.Status == Succeeded || len(step.ToolCalls) > 0
+}
+
+// A missing last step leaves all visible ordinals intact. Only use facts
+// that contradict the recorded outcome, since v1 records can omit statuses.
+func (step *Step) conflictsWithEnd(end StopReason) bool {
+	call := &step.ModelCall
+	switch end {
+	case Completed:
+		return len(step.ToolCalls) > 0 || call.FinishReason == "tool_calls" || call.Status == Failed
+	case ModelError, InvalidResponse:
+		// An invalid reply can still carry a provider finish reason.
+		return step.acceptedReply()
+	case CheckError:
+		// A check fails after a successful model call, but fails the step.
+		return step.Status == Succeeded || call.Status == Failed || call.FinishReason == "stop"
 	}
 	return false
+}
+
+func (reason StopReason) requiresModel() bool {
+	return reason.requiresReply() || reason == ModelError || reason == InvalidResponse
+}
+
+func (reason StopReason) requiresReply() bool {
+	return reason == Completed || reason == StepLimit || reason == CheckError
 }
 
 // A partial Trace v1 may retain the evidence of a call but none of its attempts.

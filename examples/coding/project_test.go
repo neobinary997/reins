@@ -53,3 +53,23 @@ func TestIsolatedFixture(t *testing.T) {
 		t.Fatalf("results %v, parse %v, command %v\n%s", got, err, cmdErr, raw)
 	}
 }
+
+func TestIncompatibleSignature(t *testing.T) {
+	p, err := prepare(t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fixture.ReadFile("testdata/fixed.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Replace(string(data), "ParseLine(line string)", "ParseLine(line string, opts ...string)", 1)
+	if err := os.WriteFile(filepath.Join(p.dir, "parser.go"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	raw, cmdErr := p.test(context.Background(), true)
+	got, err := verdicts(raw)
+	if err != nil || cmdErr == nil || got["TestCSV"] != "pass" || got["TestCompatibility"] != "fail" || !strings.Contains(raw, "signature") {
+		t.Fatalf("expected a signature regression, got %v, %v, %v", got, err, cmdErr)
+	}
+}

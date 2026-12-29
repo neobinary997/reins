@@ -7,7 +7,7 @@ go test -count=1 -v ./examples/coding
 go run ./examples/coding -out "$(mktemp -d)"
 ```
 
-原始 [ParseLine](testdata/project/parser.go) 用逗号直接分割字符串，遇到 `"Doe, Jane"` 就多拆一个字段。[公开测试](testdata/project/parser_test.go)覆盖引号内逗号和双引号转义。[独立测试](testdata/compat_test.go)检查空输入仍然返回非 nil 的空切片和 nil 错误。
+原始 [ParseLine](testdata/project/parser.go) 用逗号直接分割字符串，遇到 `"Doe, Jane"` 就多拆一个字段。[公开测试](testdata/project/parser_test.go)覆盖引号内逗号和双引号转义。[独立测试](testdata/compat_test.go)检查函数签名、普通行、连续和首尾空字段，并确认空输入仍然返回非 nil 的空切片和 nil 错误。即使变成可变参数后仍可用一个字符串调用，签名变化也会使独立测试失败。
 
 | 临时项目 | TestCSV | TestCompatibility |
 | --- | --- | --- |

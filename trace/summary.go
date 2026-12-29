@@ -45,11 +45,7 @@ func (r Run) Summary() Summary {
 			}
 		}
 		call := step.ModelCall
-		if call.Status == Canceled && call.StartedAt.IsZero() && len(call.Attempts) == 0 {
-			continue
-		}
-		if call.Record == (Record{}) && call.StepID == "" && call.Model == "" &&
-			call.FinishReason == "" && len(call.Attempts) == 0 {
+		if !step.hasModelCall() {
 			continue
 		}
 		s.ModelCalls++
@@ -64,6 +60,21 @@ func (r Run) Summary() Summary {
 		}
 	}
 	return s
+}
+
+// A partial Trace v1 may retain the evidence of a call but none of its attempts.
+func (step *Step) hasModelCall() bool {
+	c := &step.ModelCall
+	if len(c.Attempts) > 0 || !c.StartedAt.IsZero() || c.FinishReason != "" ||
+		len(step.ToolCalls) > 0 || produced(c.Input) || produced(c.Reply) {
+		return true
+	}
+	// The loop also creates a pending record when canceled before dispatch.
+	return c.Status != Canceled && (c.Record != (Record{}) || c.StepID != "" || c.Model != "")
+}
+
+func produced(c Content) bool {
+	return c.State == Complete || c.State == Redacted || c.State == NotCaptured
 }
 
 func addTokens(total *int64, complete *bool, count *int64) {

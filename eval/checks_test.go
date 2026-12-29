@@ -82,3 +82,42 @@ func TestTokenBudgetOverflow(t *testing.T) {
 		t.Fatalf("overflow must exceed the largest budget: %+v %v", report, err)
 	}
 }
+
+func TestBudgetWithPartialModelEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, step string
+		called     bool
+	}{
+		{"reply", `{"ModelCall":{"Reply":{"State":"complete","Text":"done"}}}`, true},
+		{"input", `{"ModelCall":{"Input":{"State":"not_captured"}}}`, true},
+		{"tool", `{"ToolCalls":[{"CallID":"x","Name":"read"}]}`, true},
+		{"canceled with reply", `{"ModelCall":{"Status":"canceled","Reply":{"State":"redacted"}}}`, true},
+		{"canceled before start", `{"ModelCall":{"ID":"m","Status":"canceled","Input":{"State":"not_produced"}}}`, false},
+		{"empty", `{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var run trace.Run
+			if err := json.Unmarshal([]byte(`{"ID":"r","Version":1,"Steps":[`+tc.step+`]}`), &run); err != nil {
+				t.Fatal(err)
+			}
+			report, err := eval.Evaluate(context.Background(), eval.Input{Trace: run}, eval.InputTokenLimit(0))
+			want, calls := eval.Pass, 0
+			if tc.called {
+				want, calls = eval.InsufficientEvidence, 1
+			}
+			s := report.Summary
+			if err != nil || len(report.Results) != 1 || report.Results[0].Status != want ||
+				s.ModelCalls != calls || s.Attempts != 0 || s.Usage.InputComplete == tc.called || s.Usage.OutputComplete == tc.called {
+				t.Fatalf("budget with partial evidence: %+v, %v", report, err)
+			}
+			if tc.called {
+				n := int64(1)
+				run.Steps = append(run.Steps, trace.Step{ModelCall: trace.ModelCall{Attempts: []trace.Attempt{{InputTokens: &n}}}})
+				report, err = eval.Evaluate(context.Background(), eval.Input{Trace: run}, eval.InputTokenLimit(0))
+				if err != nil || len(report.Results) != 1 || report.Results[0].Status != eval.Fail {
+					t.Fatalf("known subtotal must still fail: %+v, %v", report, err)
+				}
+			}
+		})
+	}
+}

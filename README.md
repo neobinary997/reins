@@ -4,6 +4,8 @@ Reins 是一个轻量、可嵌入的 Go Agent Harness SDK。你可以把 Agent �
 
 > **项目状态**　Reins 目前处于设计阶段，尚未发布可用的 SDK。下文描述产品的目标形态，开发计划见 [Roadmap](#roadmap)。
 
+有关 Agent、Loop、State 的职责划分，以及多轮会话和评测如何衔接，见[核心设计与决策记录](docs/design.md)。
+
 ## 在 Go 应用里使用 Reins
 
 假设你已经有一个 Go 服务，也有一组能查询数据、读写文件或调用业务系统的函数。接入 Reins 后，你可以把这些函数注册成工具，选定模型，写下任务指令，沿用默认策略运行第一个 Agent。

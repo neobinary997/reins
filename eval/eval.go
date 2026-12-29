@@ -22,13 +22,15 @@ type Case struct {
 
 // Input holds the data available for one offline evaluation.
 type Input struct {
-	Case  Case
-	Trace trace.Run
+	Case     Case
+	Trace    trace.Run
+	Evidence []Evidence
 }
 
 func (in Input) clone() Input {
 	in.Case.Metadata = maps.Clone(in.Case.Metadata)
 	in.Trace = in.Trace.Clone()
+	in.Evidence = slices.Clone(in.Evidence)
 	return in
 }
 
@@ -76,7 +78,7 @@ type Report struct {
 	Errors  []CheckError
 }
 
-// ErrInvalidInput indicates an unsupported trace or an invalid check list.
+// ErrInvalidInput indicates an unsupported trace, mismatched evidence or invalid checks.
 var ErrInvalidInput = errors.New("eval: invalid input")
 
 // Evaluate runs checks in order. Check failures do not prevent later checks.
@@ -116,6 +118,9 @@ func Evaluate(ctx context.Context, in Input, checks ...Check) (Report, error) {
 func validate(in Input, checks []Check) error {
 	if in.Trace.Version != 1 || strings.TrimSpace(in.Trace.ID) == "" {
 		return fmt.Errorf("%w: expected Trace v1 with a run ID", ErrInvalidInput)
+	}
+	if err := in.validateEvidence(); err != nil {
+		return err
 	}
 	seen := make(map[string]bool, len(checks))
 	for i, check := range checks {

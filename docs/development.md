@@ -34,6 +34,10 @@ GOFLAGS="-overlay=/tmp/overlay.json -tags=custom" go test -count=1 -run '^TestSD
 | 重试与预算 | 先超时再成功，分别给出未知、显式零、部分已知和溢出的用量 | [重试测试](../internal/loop/attempt_test.go)核对 Step 与 Attempt。[预算测试](../eval/checks_test.go)区分已知小计超限和证据不足，汇总饱和时回到明细判定 |
 | 外部证据 | 混入其他 Run 的步骤、错配父 ID、让同一目标 ID 指向两条记录，再与字段缺失的旧记录对照 | [归属冲突](../eval/evidence_test.go)在检查启动前拒绝。[缺失证据](../eval/checks_test.go)只影响依赖该证据的结论，[检查出错](../eval/eval_test.go)后仍执行其他项 |
 | 离线追加评测 | 序列化后读回同一份 Trace，连续评测两次 | [TestVisibleRetry](../internal/loop/attempt_test.go)比较前后记录、模型与工具调用计数。只比较评测结论无法排除重放 |
+| 新增归档或读取入口 | 从已有入口挑出能改变结论的反例，在新入口直接删改原始 JSON。分别传入缺失字段、`null` 和显式零值，再复用一个没有报告的 Run ID | 对照 [CSV 归档](../examples/coding/experiment_test.go)和[批量归档](../batch/archive_test.go)。完整用量必须有计数，显式零值有效。没有报告的运行仍参与归属和重复检查 |
+| 调度与清理 | 分别在取得名额后、进入准备回调后取消，再让验收通过的样本清理失败 | 用[回调次数与样本状态](../batch/parallel_test.go)区分未启动和已取消。核对[清理错误与任务结论](../batch/lifecycle_test.go)能同时保留，归档恢复后结论不变 |
+| 从单次扩展到重复或并发 | 保留单次结果作对照。故意复用可写目录验证残留能被检出，再用通道阻塞清理、倒序放行 | [隔离对照](../examples/coding/batch_test.go)能识别旧标记和隐藏测试。[并发测试](../batch/parallel_test.go)核对清理占用名额、轮间等待与计划顺序 |
+| 跨组统计 | 先列出每项指标纳入哪些样本。构造单侧缺结果、各轮有效样本数不同、改善与回归相抵的用例 | [逐项核对](../batch/compare_test.go)计划数、覆盖数、共同分母和逐轮变化。从原始配对值复算均值，零分母时保留未知 |
 
 ### 端到端验收
 
@@ -52,7 +56,7 @@ GOFLAGS="-overlay=/tmp/overlay.json -tags=custom" go test -count=1 -run '^TestSD
 | 共享状态、会话或取消 | 增加能重现交错顺序的测试，并在支持的环境运行 `GOFLAGS=-race go test ./...` |
 | Trace 或评测 | 以固定记录验证离线评测，覆盖缺失数据和兼容性。确认离线评测不修改输入、不重放模型或工具调用 |
 
-验证通过后，用 `git diff --cached` 检查暂存区，确认只包含同一目的的改动，随即提交。
+验证通过后，用 `git diff --cached` 检查暂存区，确认只包含同一目的的改动。若验收后又补了测试或合入其他改动，按最终暂存内容核对格式和受影响的验证结果，随即提交。
 
 交付前检查 `git diff --check` 和实际变更范围。分次提交时，将 `base` 设为之前记下的提交 ID，再用 `git diff --check "$base" HEAD` 和 `git diff --stat "$base" HEAD` 核对整次任务。简要说明验证结果和未覆盖项。一次运行正常结束、测试通过、真实模型能力提升分别需要独立证据。
 

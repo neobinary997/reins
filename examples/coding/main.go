@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,14 +22,27 @@ import (
 func main() {
 	out := flag.String("out", "", "directory for JSON archives (includes source and test evidence)")
 	live := flag.Bool("live", false, "run DeepSeek via Bailian (billable, requires Docker and DASHSCOPE_API_KEY)")
+	compare := flag.Bool("compare", false, "compare two saved experiment indexes offline: -compare baseline.json candidate.json")
 	flag.Parse()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
 	var err error
-	if *live {
-		err = deepSeek(ctx, *out)
+	if *compare {
+		if *live || *out != "" || flag.NArg() != 2 {
+			flag.Usage()
+			os.Exit(2)
+		}
+		err = compareArchives(os.Stdout, flag.Arg(0), flag.Arg(1))
 	} else {
-		err = demo(ctx, *out)
+		if flag.NArg() != 0 {
+			flag.Usage()
+			os.Exit(2)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		if *live {
+			err = deepSeek(ctx, *out)
+		} else {
+			err = demo(ctx, *out)
+		}
+		cancel()
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -100,6 +112,14 @@ func runCases(ctx context.Context, out string, stdout, stderr io.Writer, cases .
 
 func (c scenario) execute(ctx context.Context, out string, w io.Writer, logger *log.Logger) error {
 	start := time.Now()
+	var index experimentIndex
+	if out != "" {
+		var err error
+		index, err = c.startExperiment(out)
+		if err != nil {
+			return err
+		}
+	}
 	dir, err := os.MkdirTemp("", "reins-csv-")
 	if err != nil {
 		return err
@@ -149,18 +169,16 @@ func (c scenario) execute(ctx context.Context, out string, w io.Writer, logger *
 		}
 	}
 	if out != "" && record.ID != "" {
-		if err := os.MkdirAll(out, 0700); err != nil {
-			return err
-		}
-		data, err := json.MarshalIndent(a, "", "  ")
-		if err != nil {
-			return err
-		}
 		path := filepath.Join(out, record.ID+".json")
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			return err
+		if err := writeJSON(path, a); err != nil {
+			return errors.Join(runErr, err)
 		}
 		fmt.Fprintln(w, "  archive", path)
+		index.Runs = []runReference{{CaseID: a.Input.Case.ID, RunID: record.ID}}
+		if err := writeJSON(index.path(out), index); err != nil {
+			return errors.Join(runErr, err)
+		}
+		fmt.Fprintln(w, "  experiment", index.path(out))
 	}
 	if runErr != nil {
 		return runErr

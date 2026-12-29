@@ -34,7 +34,7 @@ go run ./examples/coding
 
 两组都会显示 `steps=4 attempts=5 tools=4`。预设模型模拟了首次请求超时后重试成功，重试增加一次请求尝试（Attempt），仍属于同一个步骤（Step）。
 
-加上 `-out "$(mktemp -d)"` 可[保存并排查 JSON 归档](examples/coding/README.md#排查失败)。归档包含示例源码和测试报告。另可[通过百炼调用 DeepSeek](examples/coding/README.md#用百炼上的-deepseek-实跑)，该模式需要 Docker 和密钥，会产生模型费用。
+加上 `-out` 可以[保存归档并离线比较](examples/coding/README.md#离线比较两份实验)。归档包含示例源码和测试报告。另可[通过百炼调用 DeepSeek](examples/coding/README.md#用百炼上的-deepseek-实跑)，该模式需要 Docker 和密钥，会产生模型费用。
 
 ## 在 Go 应用里使用 Reins
 
@@ -189,7 +189,7 @@ go vet ./...
 
 ### 02 · 比较两版 Agent
 
-已有两组评测报告时，可以[逐例比较两版 Agent](docs/experiments.md)，定位改善与回归。
+已有两组评测报告时，用 [`eval.Compare`](docs/experiments.md) 按用例 ID 配对，按检查名定位回归。效率均值只纳入两版都通过且该指标数据完整的用例。运行 [CSV 离线比较](examples/coding/README.md#离线比较两份实验)可以看到 `TestCompatibility` 从通过变为失败。
 
 - [ ] 支持批量用例、环境重置和重复运行，分别评测结果、过程与效率。
 - [ ] 在同一任务集上对比模型、提示词和上下文策略。

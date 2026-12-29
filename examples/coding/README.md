@@ -21,6 +21,24 @@ stderr 实时显示带项目名的模型、工具和验收进度，不含消息�
 
 应用在 Run 结束后才安装独立测试，以 `go test -json` 重新执行两项测试。命令按 `TestCSV` 和 `TestCompatibility` 两个检查名核对预期结果，调整报告顺序不会改变验收结论。缺失报告会让依赖它的检查返回证据不足，损坏的报告或没有执行到指定测试会产生检查错误。[端到端测试](acceptance_test.go)还会移除临时项目、读回 JSON 并重复离线评测。预设实验验证执行和判定流程，不能证明真实模型的修复能力。
 
+## 离线比较两份实验
+
+从仓库根目录运行。第一条 Go 命令执行两个预设修复并保存结果。第二条只读取本地索引和归档，向 stdout 输出 JSON，无需模型、Docker 或临时测试项目。
+
+```sh
+out=$(mktemp -d)
+go run ./examples/coding -out "$out"
+go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/experiments/regression-*.json
+```
+
+每份 `experiments/<实验 ID>.json` 声明用例、必选检查、配置版本和固定条件版本，通过 Run ID 指向上一级目录的 `<RunID>.json`。重复使用同一目录时，改用命令打印的两个具体 `experiment` 路径，先传基线，再传候选。移动时保留目录结构。
+
+- `Totals.Regressed` 为 1。`Cases[0].Checks` 中的 `TestCompatibility` 从 `pass` 变为 `fail`，两侧的 `RunID` 可以定位原始记录。交换索引顺序后，`Totals.Improved` 为 1。
+- `instruction` 缺少证据，属于诊断项。两项必选检查已经足够判断结果。此例没有双方都通过的用例，`Metrics` 各项配对数均为 0，均值为 `null`。逐例耗时仍在两侧的 `Summary` 中。
+- 比较成功即正常退出，包括发现回归时。检查[比较报告](../../docs/experiments.md#比较报告)可以决定是否阻止发布。同一实验、计划冲突、文件损坏或归属不符会报错。`-compare` 独立使用，不能与 `-live` 或 `-out` 同用。
+
+在 Run 启动前中断时，索引可能只有用例计划。启动后即使模型出错，索引也会关联已保存的 Trace。缺少评测报告时，本例显示 `inconclusive`。预设运行和 Docker 实跑使用不同的固定条件版本，不能混合比较。
+
 ## 排查失败
 
 指定 `-out` 后，按命令打印的 `archive` 路径打开对应的 `<RunID>.json`。先看 `Report.Results` 与 `Report.Errors`，再看 `Input.Trace.Steps` 中各步的请求尝试和工具状态。在 `regression` 组，第一次超时已恢复。查看 `Input.Evidence` 中的 `TestCompatibility` 输出，再对照 `Source`，可以确认修复漏掉了空行分支。

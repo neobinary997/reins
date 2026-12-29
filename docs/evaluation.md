@@ -31,6 +31,8 @@ input_token_limit pass
 
 证据的 `RecordID` 留空表示整次运行，也可指定唯一的 Step、ModelCall、Attempt 或 ToolCall 记录 ID。不要用模型提供的 `CallID` 代替记录 ID。证据名称在同一范围内必须唯一。若 Trace 只有 Artifact 引用，由应用读取并核对内容后传入。检查可用 `input.EvidenceText(name, recordID)` 获取该范围内的完整内嵌文本。
 
+即使没有外部证据，`Evaluate` 也会[核对记录归属](../eval/evidence.go)。旧记录可以省略父 ID。若子记录声明的父 ID 与所在记录的 ID 都非空却不一致，例如 `Step.RunID` 指向另一次运行，`Evaluate` 会在执行任何检查前返回包装了 `eval.ErrInvalidInput` 的错误。
+
 `eval.CompleteText` 对未产生、未采集、已脱敏、只有引用或旧记录缺失状态的正文返回 `ok == false`。完整保留的空字符串返回 `ok == true`。若其他证据足以判断，可以单独使用它们。
 
 部分 Trace v1 只保留了已产生的模型输入、回复或工具请求，模型调用的其他字段可能缺失。这些证据仍计作该步的一次模型调用。没有 Attempt 明细时用量不完整，不能据此通过预算检查。空步骤和确定在模型启动前取消的步骤不计调用。如果全部调用明细都已丢失，但最终答复或停止原因能证明调用发生过，仍将用量标为不完整，调用次数只统计可见记录。
@@ -54,11 +56,14 @@ Step 在 Run 内从 1 编号，Attempt 在每次模型调用内重新从 1 编�
 | 必要数据缺失，无法下结论 | `eval.InsufficientEvidence` |
 | 检查本身无法完成，例如报告格式损坏 | 返回非空 Go 错误 |
 
-可直接使用 `eval.OutputEquals(want)` 精确比较 Trace 中完整保留的最终输出。`eval.InputTokenLimit(limit)` 检查输入 Token 总量是否小于或等于给定上限。部分用量未知时，已知小计超限仍判失败，否则返回证据不足。旧记录缺少尝试明细时沿用[用量统计规则](execution.md#统计尝试与用量)。
+SDK 提供两项[内置检查](../eval/checks.go)。
+
+- `eval.OutputEquals(want)` 精确比较 `Trace.Output` 中完整保留的内嵌文本。默认 Trace 不采集正文，即使应用拿到了 `result.Output`，这项检查也会返回证据不足。需要比较时，可像[执行控制示例](../run_example_test.go)一样只保留最终答复。
+- `eval.InputTokenLimit(limit)` 检查输入 Token 总量是否小于或等于给定上限。部分用量未知时，已知小计超限仍判失败，否则返回证据不足。负上限会产生单项检查错误，记入 `Report.Errors`。旧记录缺少尝试明细时沿用[用量统计规则](execution.md#统计尝试与用量)。
 
 ## 处理结果与错误
 
 - `Report.RunID` 和 `CaseID` 标识来源。`Summary` 是原始记录的计数、耗时和用量汇总。`Results` 保存各项结论，应用自行决定整体是否达标。
 - `Report.Errors` 单独列出检查名和错误。函数返回错误、结论无效或发生同步 panic 时，该项没有任务结论，其他项继续执行。同步 panic 转为 `eval.ErrCheckPanic`。即使顶层错误为 nil，也应检查这个列表。
-- 版本不支持、运行 ID 缺失、证据归属冲突或检查配置无效时，在执行任何检查前返回 `eval.ErrInvalidInput` 包装错误。取消时停止调度并返回已有报告和上下文错误。检查函数需要协作响应取消。
+- 版本不支持、运行 ID 缺失、证据归属冲突、检查名为空或重复、缺少检查函数时，在执行任何检查前返回 `eval.ErrInvalidInput` 包装错误。取消时停止调度并返回已有报告和上下文错误。检查函数需要协作响应取消。
 - 自定义检查是应用代码，应只读取已有证据。快照隔离不能阻止函数自行访问外部系统。报告 JSON 不写入原始错误，检查名和理由会原样保留，请勿放入敏感正文。

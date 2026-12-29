@@ -23,9 +23,9 @@ stderr 实时显示带项目名的模型、工具和验收进度，不含消息�
 
 ## 排查失败
 
-按命令打印的 Run ID 打开对应 JSON 文件。先看 `Report.Results` 与 `Report.Errors`，再看 `Input.Trace.Steps` 中各步的请求尝试和工具状态。第二次运行的第一次超时已恢复，实际失败原因可以从 `Input.Evidence` 的 TestCompatibility 输出和 `Source` 中缺少的空行分支确认。
+指定 `-out` 后，按命令打印的 `archive` 路径打开对应的 `<RunID>.json`。先看 `Report.Results` 与 `Report.Errors`，再看 `Input.Trace.Steps` 中各步的请求尝试和工具状态。在 `regression` 组，第一次超时已恢复。查看 `Input.Evidence` 中的 `TestCompatibility` 输出，再对照 `Source`，可以确认修复漏掉了空行分支。
 
-`first_model_call` 在首次请求成功或首次超时后重试一次成功时通过。请求成功后，回复仍可能未通过校验。若归档缺少重试结果或无法确认恢复前的错误是否为超时，返回证据不足。重试明确失败时仍判失败。此项不影响两项 CSV 测试的判定。
+[`first_model_call`](acceptance.go) 在首次请求成功或首次超时后重试一次成功时通过。请求成功后，回复仍可能未通过校验。例如归档只留下首次超时，但模型调用还有 `length` 结束原因，说明收到过截断的回复，缺少重试记录时只能判为证据不足。若重试仍有错误类别，即使状态字段丢失也能判定重试失败。此项不影响两项 CSV 测试的判定。更多对照见[归档测试](acceptance_test.go)。
 
 默认 Trace 不含模型输入，因此 `instruction` 检查给出 `insufficient_evidence`。指定 `-out` 后，归档还包含合成任务、最终示例源码与测试报告，分享前应检查其内容。
 

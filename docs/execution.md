@@ -2,6 +2,20 @@
 
 [最小示例](../example_test.go)演示默认执行路径。[执行控制示例](../run_example_test.go)演示如何限制步数、拒绝写入、观察事件并只保留最终答复。两者都使用预设模型。
 
+## 接入自定义模型和工具
+
+将一个 `reins.Model` 和零个或多个 `reins.Tool` 传给 `reins.New(model, tools...)`。模型需要名称和 `Generate` 函数。工具需要唯一的非空名称和 `Execute` 函数，可在 `Definition.Parameters` 中提供 JSON Schema。注册时只检查参数定义的 JSON 语法。
+
+每步最多调用一次 [`Generate(ctx, req)`](../model/model.go)。调用成功时，适配器通过 `Reply.FinishReason` 明确表示下一步动作。
+
+| 返回的回复 | Loop 的处理 |
+| --- | --- |
+| `reins.FinishStop`，没有工具请求 | 将 `Text` 作为最终输出 |
+| `reins.FinishToolCalls`，有一个或多个请求，每个 ID 非空且在本批内唯一 | 保留本轮文本，按请求顺序串行处理工具，按 ID 配对结果 |
+| 截断、结束原因与请求不匹配、缺少或重复 ID | 整批不执行，无效回复不进入历史。可用 `errors.Is(err, reins.ErrInvalidResponse)` 判断 |
+
+批次通过校验后，Loop 逐项检查工具名是否已注册、参数是否为合法 JSON，再调用可选的 `CheckTool`。工具的 `Execute` 负责解码和业务校验。未注册、JSON 损坏、策略拒绝和普通执行错误分别产生 `unknown_tool`、`invalid_arguments`、`rejected` 和 `tool_error`，其余请求仍可执行。即使返回普通错误，`Execute` 返回的字符串也会交给模型，原始 Go 错误不会。参见[工具失败与整批校验测试](../internal/loop/tool_failure_test.go)。
+
 ## OpenAI 适配器
 
 将 [`openai.New`](../providers/openai/openai.go) 返回的 `reins.Model` 传给 `reins.New(model, tools...)`。适配器使用标准库，支持 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 的非流式文本和函数工具调用。应用显式传入配置，适配器不会自行读取环境变量。
@@ -34,7 +48,20 @@
 | `Capture` | 受信任的正文采集函数，默认关闭 |
 | `Metadata` | 启动时复制的字符串标签，例如用例 ID 和策略版本。原样写入，不经过正文脱敏 |
 
-通过 `context.Context` 取消运行或设置截止时间。已启动的操作需要协作退出。取消或不可恢复的错误会同时返回已有结果、Trace 和 Go 错误，可用 `errors.Is` 检查原因。根据[中断规则](design.md#历史追加与中断)核对已发生的写入，结果未知时不要自动重放。
+## 读取运行结果
+
+先看 `err` 和 `result.Trace.ID`。历史校验失败、步数上限为负或在 Session 中排队时取消都不会启动 Run，返回的运行 ID 为空。已启动的 Run 即使出错也会返回已有消息和 Trace。用 `result.Trace.StopReason` 区分停止原因。
+
+| 停止原因 | Go 错误 | 含义 |
+| --- | --- | --- |
+| `trace.Completed` | `nil` | 模型给出最终答复，任务是否达标由应用判断 |
+| `trace.StepLimit` | `nil` | 最后一步已处理完工具请求，尚未取得最终答复 |
+| `trace.ContextCanceled` | 包含上下文错误 | 运行被取消或超过截止时间，可能已收到完整答复 |
+| `trace.ModelError` | 模型返回的错误 | `Generate` 调用失败 |
+| `trace.InvalidResponse` | `reins.ErrInvalidResponse` | 模型返回的回复未通过整批校验 |
+| `trace.CheckError` | 包含检查函数的错误 | `CheckTool` 出错，本次和后续工具都未启动 |
+
+通过 `context.Context` 取消运行或设置截止时间。已启动的操作需要协作退出。可用 `errors.Is` 检查原因。根据[中断规则](design.md#历史追加与中断)核对已发生的写入，结果未知时不要自动重放。
 
 若 `CheckTool` 返回时上下文已取消，按取消停止。否则，检查错误一经确认，本次 Run 的停止原因和同批后续未执行请求的 `InterruptedBy` 均为 `trace.CheckError`。在采集检查错误或交付该批工具结束事件时发生的取消不会改变这一归因，返回的 Go 错误同时保留检查错误和上下文错误。已有 Trace 仍按原记录读取。
 

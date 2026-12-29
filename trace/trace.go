@@ -57,6 +57,19 @@ type ModelCall struct {
 	StepID       string
 	Model        string
 	FinishReason string
+	Attempts     []Attempt
+}
+
+// Attempt is a provider request observed by the adapter. A nil token count
+// means unknown, independently for input and output.
+type Attempt struct {
+	Record
+	ModelCallID  string
+	Number       int
+	Provider     string
+	Model        string
+	InputTokens  *int64
+	OutputTokens *int64
 }
 
 // ToolCall records a request in model order. StartedAt is zero if execution never began.

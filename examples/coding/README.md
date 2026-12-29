@@ -21,17 +21,21 @@ stderr 实时显示带项目名的模型、工具和验收进度，不含消息�
 
 应用在 Run 结束后才安装独立测试，以 `go test -json` 重新执行两项测试。命令按 `TestCSV` 和 `TestCompatibility` 两个检查名核对预期结果，调整报告顺序不会改变验收结论。缺失报告会让依赖它的检查返回证据不足，损坏的报告或没有执行到指定测试会产生检查错误。[端到端测试](acceptance_test.go)还会移除临时项目、读回 JSON 并重复离线评测。预设实验验证执行和判定流程，不能证明真实模型的修复能力。
 
-## 单轮批量评测
+## 批量评测与跨轮隔离
 
-用同一套用例评测两版预设修复。每版调用一次 [`batch.Run`](../../docs/batch.md)，依次执行 CSV 修复和只读查询。
+用同一套用例评测两版预设修复。分别验证单轮和三轮执行，再故意复用同一目录，验证环境检查能发现上一轮的残留。
 
 ```sh
-go test -count=1 -run '^TestBatchCodingAgent$' -v ./examples/coding
+go test -count=1 -run '^TestBatch(CodingAgent|SharedProjectDetectsResidue)$' -v ./examples/coding
 ```
 
-[`TestBatchCodingAgent`](batch_test.go) 为每次修复创建独立的项目副本，核对初始源码和隐藏测试的可见性。[`runCSV` 和 `collectCSV`](acceptance.go) 分别执行 Agent 和独立测试，清理完成后目录应为空。只读查询复用不可变数据，直接检查 Agent 对查询工具结果的回答。
+[`TestBatchCodingAgent`](batch_test.go) 在每版上调用一次 [`batch.Run`](../../docs/batch.md)，每轮依次执行 CSV 修复和只读查询。`Repeats: 3` 时，每版共 6 个样本。每次修复都从初始项目复制源码，重新创建预设模型，检查目录中没有上一轮的标记文件和隐藏测试。[`runCSV` 和 `collectCSV`](acceptance.go) 分别执行 Agent 和独立测试。采集阶段写入标记，清理完成后父目录应为空。只读查询复用不可变数据和 Agent，直接检查对查询工具结果的回答。
 
-两版分别调用 `result.Experiment(1)`。连续两次离线比较都应找到一例 `TestCompatibility` 回归和一例两版均通过的查询。比较期间模型、查询工具和独立验收的调用次数保持不变。现有命令行示例仍按原方式并行运行两个项目、保存索引和归档。
+两版分别用 `result.Experiment(round)` 取出同一轮的实验。连续两次离线比较，每轮都应找到一例 `TestCompatibility` 回归和一例两版均通过的查询。比较期间模型、查询工具和独立验收的调用次数保持不变。
+
+对照测试 `TestBatchSharedProjectDetectsResidue` 让三轮修复共用目录。第一轮写入标记并安装隐藏测试，后两轮都应在应用的 `Prepare` 阶段发现残留并跳过 Run。移除标记后，单独留下的隐藏测试也应被识别。SDK 负责调度和调用清理函数，应用负责重置目录和检查初始状态。
+
+现有命令行示例仍按原方式并行运行两个项目、保存索引和归档。
 
 ## 离线比较两份实验
 

@@ -13,7 +13,7 @@
 
 **Reins 是一个可嵌入 Go 应用的轻量级 Agent Harness SDK。** 你提供模型和工具，Reins 负责多轮调用、执行控制和会话历史。每次运行都会生成一份执行轨迹（Trace）。你可以结合测试报告等外部证据，反复评测同一份记录，无需再次调用模型或工具。
 
-> **项目状态**　[第一阶段验收](docs/design.md#第一阶段验收标准)已通过，SDK 尚未发布。当前支持单次运行的离线评测。批量运行、环境重置和版本对比仍由应用组织。
+> **项目状态**　[第一阶段验收](docs/design.md#第一阶段验收标准)已通过，SDK 尚未发布。当前支持单次运行的离线评测和[两组实验的逐例比较](docs/experiments.md)。批量运行、环境重置和重复采样仍由应用组织。
 
 ## 运行 Coding Agent 验收
 
@@ -160,7 +160,7 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 | [`model`](model) | 定义模型请求、回复、消息和工具协议 | [预设模型](examples/coding/scripted.go) |
 | [`providers/openai`](providers/openai) | 适配 OpenAI Chat Completions | [本地 HTTP 示例](providers/openai/example_test.go) |
 | [`trace`](trace) | 定义事件和 Trace v1，提供快照与用量汇总 | [重试与离线汇总](internal/loop/attempt_test.go) |
-| [`eval`](eval) | 对一份 Trace 和外部证据执行多项独立检查 | [离线评测](eval/example_test.go) |
+| [`eval`](eval) | 用 Trace 和外部证据评测一次运行，比较两组实验报告 | [离线评测](eval/example_test.go) · [逐例比较](eval/compare_example_test.go) |
 
 文件读写、测试命令、Docker 隔离和 CSV 验收规则都在 [Coding Agent 示例](examples/coding)中。换成其他领域时，应用可以替换模型、工具和检查函数，沿用相同的执行循环。
 
@@ -189,7 +189,7 @@ go vet ./...
 
 ### 02 · 比较两版 Agent
 
-[实验数据与离线版本比较设计草案](docs/experiments.md)说明如何利用已有评测报告定位改善与回归。
+已有两组评测报告时，可以[逐例比较两版 Agent](docs/experiments.md)，定位改善与回归。
 
 - [ ] 支持批量用例、环境重置和重复运行，分别评测结果、过程与效率。
 - [ ] 在同一任务集上对比模型、提示词和上下文策略。

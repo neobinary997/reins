@@ -24,7 +24,7 @@
 | `internal/loop` | 单次运行、历史校验、模型调用、工具调度、生成执行记录 | `model`、`trace` |
 | `model` | 模型请求、回复、消息、工具调用与请求尝试 | `trace` |
 | `trace` | 执行记录、事件与采集类型、快照和用量汇总 | 无 |
-| `eval` | 离线检查和外部证据 | `trace` |
+| `eval` | 离线检查、外部证据和[实验比较](experiments.md) | `trace` |
 | `providers/openai` | [OpenAI Chat Completions 适配器](execution.md#openai-适配器) | `model` |
 
 [`Agent`](../agent.go) 持有可复用的模型和工具定义。每次运行由它创建独立的 [`loop.Execution`](../internal/loop/run.go)，后者负责推进步骤、配对工具结果和记录停止原因。[`Session`](../session.go) 在执行循环之外串行接收请求、保存已提交的历史。业务代码只需使用根包的 `New`、`Run` 和 `NewSession`。

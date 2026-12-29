@@ -1,4 +1,4 @@
-// Package eval evaluates a recorded run without executing the agent.
+// Package eval evaluates recorded runs and compares experiments offline.
 // Checks receive independent snapshots and supply their own acceptance criteria.
 package eval
 
@@ -78,7 +78,7 @@ type Report struct {
 	Errors  []CheckError
 }
 
-// ErrInvalidInput indicates an unsupported trace, mismatched evidence or invalid checks.
+// ErrInvalidInput indicates invalid evaluation data or incompatible experiments.
 var ErrInvalidInput = errors.New("eval: invalid input")
 
 // ErrCheckPanic identifies a panic in a synchronous evaluator. The panic

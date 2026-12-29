@@ -1,10 +1,10 @@
 # 实验数据与离线版本比较
 
-**第二阶段设计草案，尚未实现。** 开发者把实验清单和已有评测报告交给 `eval.Compare`，就能找出哪些任务改善了、哪些退步了、哪些暂时无法判断，并通过 Run ID 查到两边的证据。比较过程完全离线。
+把实验清单和已有评测报告交给 `eval.Compare`，可以找出哪些任务改善了、哪些退步了、哪些暂时无法判断，并通过 Run ID 查到两边的证据。比较过程完全离线。当前已支持逐例比较，汇总和示例索引仍在计划中。
 
 ## 先看一次比较
 
-把 [Coding Agent 示例](../examples/coding/README.md)的 `compatible` 作为基线，`regression` 作为候选。应用读回两个 JSON 文件，取出各自的 `Report`，分别记为 `before` 和 `after`。下面是拟议的包外用法。
+把 [Coding Agent 示例](../examples/coding/README.md)的 `compatible` 作为基线，`regression` 作为候选。应用读回两个 JSON 文件，取出各自的 `Report`，分别记为 `before` 和 `after`。下面的代码放在返回 `error` 的函数中，完整示例见 [ExampleCompare](../eval/compare_example_test.go)。
 
 ```go
 cases := []eval.CaseSpec{
@@ -128,7 +128,7 @@ func Compare(baseline, candidate Experiment) (Comparison, error)
 
 ## 比较报告
 
-`Comparison` 保存两侧实验 ID、配置版本、共同的固定条件版本，以及以下内容。只带标识、状态和数值，不复制检查理由、错误原文或任务正文。应用负责渲染和决定是否阻止发布。
+[`Comparison`](../eval/compare.go) 保存两侧实验 ID、配置版本、共同的固定条件版本和逐例结果。只带标识、状态和数值，不复制检查理由、错误原文或任务正文。应用负责渲染和决定是否阻止发布。下表的 `Totals` 和 `Metrics` 为后续设计。
 
 | 输出 | 含义 |
 | --- | --- |

@@ -9,6 +9,15 @@ import (
 	"github.com/neobinary997/reins/trace"
 )
 
+func TestSummarizeRepeatedCases(t *testing.T) {
+	row := eval.CaseComparison{CaseID: "csv", Change: eval.BothPassed}
+	totals, metrics := eval.Summarize([]eval.CaseComparison{row, row, {CaseID: "csv", Change: eval.Regressed}, {}})
+	want := eval.Totals{Planned: 4, BothPassed: 2, Regressed: 1, Inconclusive: 1}
+	if totals != want || metrics != (eval.Metrics{}) {
+		t.Fatalf("missing measurements: %+v, %+v", totals, metrics)
+	}
+}
+
 func TestCompareTotals(t *testing.T) {
 	a, b := compareExperiment("a"), compareExperiment("b")
 	diff, err := eval.Compare(a, b)

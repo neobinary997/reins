@@ -2,6 +2,7 @@ package batch_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/neobinary997/reins"
@@ -10,9 +11,9 @@ import (
 	"github.com/neobinary997/reins/trace"
 )
 
-func inventory() (batch.Suite, batch.Prepare) {
+func inventory(coffee string) (batch.Suite, batch.Prepare) {
 	// The read-only lookup can share an agent across samples.
-	stock := map[string]string{"tea": "7", "coffee": "3"}
+	stock := map[string]string{"tea": "7", "coffee": coffee}
 	agent, err := reins.New(reins.Model{
 		Name: "inventory",
 		Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
@@ -40,7 +41,7 @@ func inventory() (batch.Suite, batch.Prepare) {
 }
 
 func ExampleRun() {
-	suite, prepare := inventory()
+	suite, prepare := inventory("3")
 	result, err := batch.Run(context.Background(), suite, batch.Options{ID: "base", Variant: "catalog-v1"}, prepare)
 	if err != nil {
 		panic(err)
@@ -60,7 +61,7 @@ func ExampleRun() {
 }
 
 func ExampleRun_parallel() {
-	suite, prepare := inventory()
+	suite, prepare := inventory("3")
 	opts := batch.Options{ID: "base", Variant: "catalog-v1", Parallelism: 2, Repeats: 2}
 	result, err := batch.Run(context.Background(), suite, opts, prepare)
 	if err != nil {
@@ -82,6 +83,42 @@ func captureOutput(_ context.Context, item reins.CaptureItem) trace.Content {
 		return trace.Content{State: trace.Complete, Text: item.Text}
 	}
 	return trace.Content{}
+}
+
+func ExampleCompare() {
+	run := func(id, coffee string) batch.Result {
+		suite, lookup := inventory(coffee)
+		opts := batch.Options{ID: id, Variant: id, Repeats: 3, Parallelism: 2}
+		result, err := batch.Run(context.Background(), suite, opts, func(ctx context.Context, s batch.Sample) (batch.Environment, error) {
+			if id == "candidate" && s.Round == 2 && s.Task.ID == "coffee" {
+				return batch.Environment{}, errors.New("inventory unavailable")
+			}
+			return lookup(ctx, s)
+		})
+		if err != nil {
+			panic(err)
+		}
+		return result
+	}
+	base, candidate := run("base", "3"), run("candidate", "4")
+	summary, err := candidate.Summary()
+	if err != nil {
+		panic(err)
+	}
+	coffee := summary.Cases[0]
+	fmt.Println(coffee.CaseID, coffee.Passed, coffee.Covered, coffee.Planned)
+	diff, err := batch.Compare(base, candidate)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(diff.Totals.Improved, diff.Totals.Inconclusive)
+	if diff.Rates.Pairs > 0 {
+		fmt.Println(diff.Rates.Pairs, *diff.Rates.Baseline, *diff.Rates.Candidate, *diff.Rates.Delta)
+	}
+	// Output:
+	// coffee 2 2 3
+	// 2 1
+	// 5 0.6 1 0.4
 }
 
 func ExampleRun_repeats() {

@@ -169,20 +169,23 @@ func TestArchiveRejectsInvalidSamples(t *testing.T) {
 }
 
 func TestArchivedUsagePresence(t *testing.T) {
-	for _, direction := range []string{"Input", "Output"} {
-		for _, count := range []string{"", `,"VALUE":null`, `,"VALUE":0`} {
-			fields := strings.ReplaceAll(`"DIRECTIONComplete":true`+count, "DIRECTION", direction)
-			fields = strings.ReplaceAll(fields, "VALUE", direction+"Tokens")
-			data := []byte(`{"Report":{"Summary":{"Usage":{`+fields+`}}}}`)
-			var sample batch.ArchivedSample
-			err := json.Unmarshal(data, &sample)
-			if strings.HasSuffix(count, ":0") {
-				if err != nil {
-					t.Fatalf("rejected known zero: %v", err)
-				}
-			} else if !errors.Is(err, eval.ErrInvalidInput) {
-				t.Fatalf("accepted missing count: %s, %v", data, err)
-			}
+	for _, tc := range []struct {
+		usage string
+		valid bool
+	}{
+		{`{"InputComplete":true}`, false},
+		{`{"OutputComplete":true}`, false},
+		{`{"InputComplete":true,"InputTokens":null}`, false},
+		{`{"OutputComplete":true,"OutputTokens":null}`, false},
+		{`{"InputComplete":true,"InputTokens":0}`, true},
+		{`{"OutputComplete":true,"OutputTokens":0}`, true},
+		{`{"InputComplete":false,"OutputComplete":false}`, true},
+	} {
+		data := []byte(`{"Report":{"Summary":{"Usage":` + tc.usage + `}}}`)
+		var sample batch.ArchivedSample
+		err := json.Unmarshal(data, &sample)
+		if tc.valid && err != nil || !tc.valid && !errors.Is(err, eval.ErrInvalidInput) {
+			t.Fatalf("usage %s, valid=%v: %v", tc.usage, tc.valid, err)
 		}
 	}
 }

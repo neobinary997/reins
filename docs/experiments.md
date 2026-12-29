@@ -151,7 +151,7 @@ func Compare(baseline, candidate Experiment) (Comparison, error)
 
 比较逻辑位于 `eval`，只读内存中的报告，无文件操作、回调或模型与工具调用。只看一版时，`experiment.Outcomes()` 用同样的校验和必选检查规则，按用例 ID 返回结论。缺报告的计划项保留为 `unknown`。
 
-应用也可以用 [`batch.Run`](batch.md) 串行运行一套用例，调用 `result.Experiment(round)` 取出指定轮次的实验。轮次从 1 开始。每份实验内每个用例最多一份报告，重复运行产生新的 Run ID，模型请求的 Attempt 仍只表示单次运行内的请求尝试。
+应用也可以用 [`batch.Run`](batch.md) 运行一套用例，调用 `result.Experiment(round)` 取出指定轮次的实验。轮次从 1 开始。每份实验内每个用例最多一份报告，重复运行产生新的 Run ID，模型请求的 Attempt 仍只表示单次运行内的请求尝试。比较多轮结果时，[`batch.Compare`](batch.md#跨轮统计比较) 逐轮调用 `eval.Compare`，再用 [`eval.Summarize`](../eval/metrics.go) 汇总原始配对数据。
 
 | 验证 | 覆盖场景 |
 | --- | --- |

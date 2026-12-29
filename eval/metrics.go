@@ -38,7 +38,11 @@ type Metric struct {
 	Delta         *float64
 }
 
-func summarize(cases []CaseComparison) (Totals, Metrics) {
+// Summarize aggregates rows produced by Compare, including repeated cases
+// across rounds. It uses individual paired measurements, never rounded means.
+// An unrecognized change counts as inconclusive. Missing summaries contribute
+// no measurements.
+func Summarize(cases []CaseComparison) (Totals, Metrics) {
 	t := Totals{Planned: len(cases)}
 	var input, output, duration pairedSum
 	for _, c := range cases {
@@ -49,11 +53,12 @@ func summarize(cases []CaseComparison) (Totals, Metrics) {
 			t.Regressed++
 		case BothFailed:
 			t.BothFailed++
-		case Inconclusive:
-			t.Inconclusive++
 		case BothPassed:
 			t.BothPassed++
 			a, b := c.Baseline.Summary, c.Candidate.Summary
+			if a == nil || b == nil {
+				continue
+			}
 			if a.Usage.InputComplete && b.Usage.InputComplete {
 				input.add(a.Usage.InputTokens, b.Usage.InputTokens)
 			}
@@ -64,6 +69,8 @@ func summarize(cases []CaseComparison) (Totals, Metrics) {
 			if a.Duration > 0 && b.Duration > 0 {
 				duration.add(int64(a.Duration), int64(b.Duration))
 			}
+		default:
+			t.Inconclusive++
 		}
 	}
 	return t, Metrics{InputTokens: input.metric(), OutputTokens: output.metric(), Duration: duration.metric()}

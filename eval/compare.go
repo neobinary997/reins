@@ -147,7 +147,7 @@ func Compare(baseline, candidate Experiment) (Comparison, error) {
 		}
 		diff.Cases = append(diff.Cases, compareCase(id, a, b))
 	}
-	diff.Totals, diff.Metrics = summarize(diff.Cases)
+	diff.Totals, diff.Metrics = Summarize(diff.Cases)
 	return diff, nil
 }
 

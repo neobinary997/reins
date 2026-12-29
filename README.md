@@ -161,7 +161,7 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 | [`providers/openai`](providers/openai) | 适配 OpenAI Chat Completions | [本地 HTTP 示例](providers/openai/example_test.go) |
 | [`trace`](trace) | 定义事件和 Trace v1，提供快照与用量汇总 | [重试与离线汇总](internal/loop/attempt_test.go) |
 | [`eval`](eval) | 用 Trace 和外部证据评测一次运行，比较两组实验报告 | [离线评测](eval/example_test.go) · [逐例比较](eval/compare_example_test.go) |
-| [`batch`](batch) | 校验用例集，逐例准备、运行、评测和清理，每轮生成一份实验 | [只读查询与重复运行](batch/example_test.go) · [环境重置](docs/batch.md#环境如何重置) |
+| [`batch`](batch) | 管理样本环境和并发执行，生成每轮实验，归档并比较两版批次 | [运行与比较](batch/example_test.go) · [环境重置](docs/batch.md#环境如何重置) |
 
 文件读写、测试命令、Docker 隔离和 CSV 验收规则都在 [Coding Agent 示例](examples/coding)中。换成其他领域时，应用可以替换模型、工具和检查函数，沿用相同的执行循环。
 
@@ -195,7 +195,7 @@ go vet ./...
 - [x] 支持[批量执行和环境重置](docs/batch.md)，从完整用例计划和已有报告生成 `eval.Experiment`。
 - [x] 支持[重复运行](docs/batch.md#重复运行)，按样本重建环境，按轮次导出实验。
 - [x] 支持[有限并发](docs/batch.md#有限并发)，从准备到清理限制同时占用的环境数。
-- [ ] 支持跨轮汇总，分别评测结果、过程与效率。
+- [x] 支持[跨轮统计比较](docs/batch.md#跨轮统计比较)，查看配对通过率、覆盖数、逐轮检查和资源消耗。
 - [ ] 在同一任务集上对比模型、提示词和上下文策略。
 - [x] 输出逐用例的改善与回归清单，关联对应的 Trace 和资源消耗。
 

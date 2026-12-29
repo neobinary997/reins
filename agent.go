@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/neobinary997/reins/trace"
@@ -27,6 +28,7 @@ type Message struct {
 // Request is a snapshot of the conversation for one model decision.
 type Request struct {
 	Messages []Message
+	Tools    []ToolDefinition
 }
 
 // FinishStop signals a complete answer.
@@ -46,12 +48,14 @@ type Model struct {
 
 // Agent holds a reusable definition. Each Run owns its conversation and trace.
 type Agent struct {
-	id    string
-	model Model
+	id          string
+	model       Model
+	definitions []ToolDefinition
+	tools       map[string]Tool
 }
 
 // New validates the agent definition.
-func New(model Model) (*Agent, error) {
+func New(model Model, tools ...Tool) (*Agent, error) {
 	if model.Name == "" || model.Generate == nil {
 		return nil, errors.New("reins: model name and Generate are required")
 	}
@@ -59,7 +63,13 @@ func New(model Model) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{id: id, model: model}, nil
+	a := &Agent{id: id, model: model, tools: make(map[string]Tool, len(tools))}
+	for _, tool := range tools {
+		if err := a.register(tool); err != nil {
+			return nil, err
+		}
+	}
+	return a, nil
 }
 
 func newID() (string, error) {
@@ -105,7 +115,7 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 		Record: trace.Record{ID: step.ID + "/model", StartedAt: time.Now()},
 		StepID: step.ID, Model: a.model.Name,
 	}
-	reply, err := a.model.Generate(ctx, Request{Messages: append([]Message(nil), result.Messages...)})
+	reply, err := a.model.Generate(ctx, Request{Messages: slices.Clone(result.Messages), Tools: cloneDefinitions(a.definitions)})
 	reason := trace.Completed
 	switch {
 	case ctx.Err() != nil:

@@ -145,3 +145,23 @@ func TestPanickingCheck(t *testing.T) {
 		t.Fatalf("panic was not isolated: %+v %v", report, err)
 	}
 }
+
+func TestStableEvaluationSnapshot(t *testing.T) {
+	in := savedInput()
+	in.Evidence = []eval.Evidence{{RunID: in.Trace.ID, Name: "report", Content: trace.Content{State: trace.Complete, Text: "original"}}}
+	change := eval.Check{Name: "change caller data", Evaluate: func(context.Context, eval.Input) (eval.Verdict, error) {
+		*in.Trace.Steps[0].ModelCall.Attempts[0].InputTokens = 100
+		in.Evidence[0].Content.Text = "different"
+		return eval.Verdict{Status: eval.Pass, Reason: "caller reused buffers"}, nil
+	}}
+	read := eval.Check{Name: "read snapshot", Evaluate: func(_ context.Context, snapshot eval.Input) (eval.Verdict, error) {
+		text, ok := snapshot.EvidenceText("report", "")
+		if !ok || text != "original" || snapshot.Trace.Summary().Usage.InputTokens != 12 {
+			t.Fatal("callback changed the evaluation baseline")
+		}
+		return eval.Verdict{Status: eval.Pass, Reason: "consistent inputs"}, nil
+	}}
+	if _, err := eval.Evaluate(context.Background(), in, change, read); err != nil {
+		t.Fatal(err)
+	}
+}

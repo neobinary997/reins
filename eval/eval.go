@@ -116,6 +116,11 @@ func Evaluate(ctx context.Context, in Input, checks ...Check) (Report, error) {
 		return Report{}, err
 	}
 	report := Report{RunID: in.Trace.ID, CaseID: in.Case.ID, Summary: in.Trace.Summary()}
+	// A callback may also hold references to the caller's original buffers.
+	// Freeze the baseline before any check can change what later checks see.
+	if len(checks) > 1 && ctx.Err() == nil {
+		in = in.clone()
+	}
 	for _, check := range slices.Clone(checks) {
 		if err := ctx.Err(); err != nil {
 			return report, err

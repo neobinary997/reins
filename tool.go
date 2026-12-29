@@ -63,6 +63,10 @@ type ToolResult struct {
 	CallID    string
 	Content   string
 	ErrorKind string
+	// Source identifies the tool or the loop that supplied this result.
+	Source string `json:",omitempty"`
+	// InterruptedBy explains an unstarted call or an uncertain outcome.
+	InterruptedBy trace.StopReason `json:",omitempty"`
 }
 
 func cloneCalls(calls []ToolCall) []ToolCall {
@@ -108,6 +112,13 @@ func (x *execution) executeBatch(ctx context.Context, calls []ToolCall, step *tr
 			value.Content, failure = x.execute(ctx, call, record)
 		}
 		value.ErrorKind = record.ErrorKind
+		value.Source = record.ResultSource
+		if record.Status == trace.Canceled {
+			value.InterruptedBy = trace.ContextCanceled
+			if failure != nil && ctx.Err() == nil {
+				value.InterruptedBy = trace.CheckError
+			}
+		}
 		if record.EndedAt.IsZero() {
 			record.EndedAt = time.Now()
 		}

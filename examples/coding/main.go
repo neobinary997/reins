@@ -110,6 +110,11 @@ func (c scenario) execute(ctx context.Context, out string, w io.Writer, logger *
 		return err
 	}
 	p.progress = &progress{log: logger, label: c.name}
+	if c.isolated {
+		if root, err := os.UserCacheDir(); err == nil {
+			p.warmCache(ctx, filepath.Join(root, "reins", "coding"))
+		}
+	}
 	a, runErr := run(ctx, p, c.model)
 	record := a.Input.Trace
 	if runErr != nil && record.ID == "" {

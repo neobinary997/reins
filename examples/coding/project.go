@@ -22,6 +22,8 @@ type project struct {
 	dir      string
 	isolated bool
 	progress *progress
+	image    string
+	seed     string
 }
 
 const sandboxImage = "golang:1.25-alpine"
@@ -30,7 +32,16 @@ func (p project) sandbox(ctx context.Context, args ...string) *exec.Cmd {
 	flags := []string{"run", "--rm", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
 		"--user=65534:65534", "--memory=1g", "--cpus=2", "--pids-limit=256", "--tmpfs=/tmp:rw,exec,size=512m",
 		"-e", "GOCACHE=/tmp/cache", "-e", "GOPROXY=off", "-e", "GOTOOLCHAIN=local",
-		"--mount", "type=bind,source=" + p.dir + ",target=/src,readonly", "-w", "/src", sandboxImage, "timeout", "80"}
+		"--mount", "type=bind,source=" + p.dir + ",target=/src,readonly", "-w", "/src"}
+	if validSeed(p.seed) {
+		flags = append(flags, "--mount", "type=bind,source="+p.seed+",target=/seed.tar,readonly")
+		// Only the container's private tmpfs is writable. Never reuse test output.
+		const restore = `mkdir /tmp/cache
+if ! tar -xf /seed.tar -C /tmp/cache 2>/dev/null; then export GOCACHE=/tmp/cold; fi
+exec "$@"`
+		args = append([]string{"sh", "-ec", restore, "restore"}, args...)
+	}
+	flags = append(flags, p.image, "timeout", "80")
 	return exec.CommandContext(ctx, "docker", append(flags, args...)...)
 }
 
@@ -66,7 +77,7 @@ func prepare(dir string, isolated bool) (project, error) {
 			return project{}, err
 		}
 	}
-	return project{dir: dir, isolated: isolated}, nil
+	return project{dir: dir, isolated: isolated, image: sandboxImage}, nil
 }
 
 // Run only the fixed project test command. Live model code is never run on the host.

@@ -34,6 +34,7 @@ stderr 实时显示带项目名的模型、工具和验收进度，不含消息�
 ```sh
 docker pull golang:1.25-alpine
 REINS_TEST_DOCKER=1 go test -count=1 -run '^TestIsolatedFixture$' ./examples/coding
+REINS_TEST_DOCKER=1 go test -count=1 -v -run '^TestIsolatedCache$' ./examples/coding
 go run ./examples/coding -live -out "$(mktemp -d)"
 ```
 
@@ -42,3 +43,9 @@ go run ./examples/coding -live -out "$(mktemp -d)"
 首次请求前，应用在同一隔离配置下验证 Docker 服务、本地镜像、工具链和项目挂载。预检失败时不发送模型请求。运行中如果测试环境失效，应用停止继续请求模型。编译错误、候选程序启动失败和测试断言失败则分别反馈，允许模型继续修复。
 
 一次运行最多 8 步，整个命令有 5 分钟的上下文期限。实际步骤和用量取决于模型。运行正常结束且两项独立测试均通过时命令成功退出。单次通过只表明该模型在这次任务中生成了符合两项测试的修复。
+
+### Docker 编译缓存
+
+`-live` 首次使用本地镜像时，在独立容器里编译内嵌的原始公开项目和 `encoding/csv`，把编译缓存归档到 `os.UserCacheDir()/reins/coding/`。本机测试约占 51 MiB。缓存名包含构建配置版本和本地镜像 ID，该 ID 对应具体工具链与架构。缓存不可用时仍在容器内冷编译。普通离线示例不使用 Docker，也不写此缓存。
+
+每次公开测试和独立验收都启动新容器，只读挂载归档，解包到本次独占的 tmpfs。模型生成的代码、兼容性测试和测试执行后的缓存都不会写入该归档。保留 `-count=1`，每次重新执行测试。上面的 `TestIsolatedCache` 在测试临时目录中分别验证正确修复和回归修复，不需要模型密钥。

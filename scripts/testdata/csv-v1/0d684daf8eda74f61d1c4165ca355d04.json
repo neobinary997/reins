@@ -1,0 +1,26 @@
+{
+  "Input": {
+    "Case": {
+      "ID": "csv"
+    },
+    "Trace": {
+      "ID": "0d684daf8eda74f61d1c4165ca355d04"
+    }
+  },
+  "Report": {
+    "CaseID": "csv",
+    "RunID": "0d684daf8eda74f61d1c4165ca355d04",
+    "Results": [
+      {
+        "Name": "TestCSV",
+        "Status": "pass",
+        "Reason": "TestCSV pass"
+      },
+      {
+        "Name": "TestCompatibility",
+        "Status": "pass",
+        "Reason": "TestCompatibility pass"
+      }
+    ]
+  }
+}

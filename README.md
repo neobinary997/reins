@@ -173,7 +173,10 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 go test -count=1 -run '^Example' -v . ./providers/openai ./eval ./batch
 go test ./...
 go vet ./...
+bash scripts/check-offline.sh
 ```
+
+[离线回归检查](examples/coding/README.md#在-ci-中运行离线检查)把当前 CSV 修复与已通过验收的固定基线比较，再用已知回归验证拦截是否生效。无需模型密钥或 Docker。
 
 [架构原则](docs/principles.md) · [核心设计](docs/design.md) · [Trace v1](docs/design.md#trace-v1) · [开发指南](docs/development.md) · [性能审查](docs/performance-review.md) · [示例性能实测](docs/performance-results.md)
 
@@ -225,7 +228,7 @@ go vet ./...
 ### 03 · 接入真实应用与持续集成
 
 - [ ] 支持逐 Token 流式输出、长时间人工审批和跨进程恢复运行。
-- [ ] 将评测接入 CI，让开发者按自己的验收规则拦截回归。
+- [x] 提供[离线 CI 回归检查](.github/workflows/offline.yml)，按应用指定的[必选检查](examples/coding/README.md#用退出码拦截回归)拦截回归和无法判定的结果。
 - [ ] 用一个非编程场景验证通用性，确保更换领域时无需修改内核。
 
 ## 名字与标志

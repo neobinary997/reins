@@ -86,6 +86,18 @@ go build -o "$out/coding" ./examples/coding
 
 应用用两份索引中一致的 `Cases[].Required` 指定验收条件。CSV 示例要求 `TestCSV` 和 `TestCompatibility` 通过。`instruction` 是诊断项，缺少证据不阻止通过。检查只读已有报告，不会重放模型或工具，也不会执行归档中的代码。
 
+### 在 CI 中运行离线检查
+
+[GitHub Actions 工作流](../../.github/workflows/offline.yml)在拉取请求和推送到 `main` 时运行[离线脚本](../../scripts/check-offline.sh)、Go 测试和静态检查。本地验证同一个脚本只需 Bash 和 Go 1.22 或更高版本。
+
+```sh
+bash scripts/check-offline.sh > comparison.json
+```
+
+脚本禁用 Go 模块下载，用预设模型在临时目录生成两份新的 CSV 修复归档，运行真实 Go 测试。先将当前 `compatible` 与[固定基线](../../scripts/testdata/csv-v1/experiments/baseline.json)比较，再验证故意损坏兼容性的 `regression` 恰好被退出码 1 拦下。任一步骤异常都会导致脚本失败。stdout 只输出当前候选的 JSON 比较，进度与错误写入 stderr。脚本结束时删除临时归档。回归样本被正确拒绝是预期结果。
+
+基线来自一次通过独立验收的 `csv-v1` 预设运行，只保留实验索引、关联标识和两项必选检查的结论，不包含模型输入、源码、测试正文或性能数据。更新验收标准时，同时调整[实验计划](experiment.go)和独立检查，再用确认通过的新记录建立对应版本的基线。日常 CI 不会重写基线。
+
 ## 排查失败
 
 指定 `-out` 后，按命令打印的 `archive` 路径打开对应的 `<RunID>.json`。先看 `Report.Results` 与 `Report.Errors`，再看 `Input.Trace.Steps` 中各步的请求尝试和工具状态。在 `regression` 组，第一次超时已恢复。查看 `Input.Evidence` 中的 `TestCompatibility` 输出，再对照 `Source`，可以确认修复漏掉了空行分支。

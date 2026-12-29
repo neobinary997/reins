@@ -1,0 +1,20 @@
+{
+  "ID": "compatible-eaddfb53e4d6a658e45ff0dff10226a3",
+  "Variant": "compatible",
+  "SuiteRevision": "csv-v1",
+  "Cases": [
+    {
+      "ID": "csv",
+      "Required": [
+        "TestCSV",
+        "TestCompatibility"
+      ]
+    }
+  ],
+  "Runs": [
+    {
+      "CaseID": "csv",
+      "RunID": "0d684daf8eda74f61d1c4165ca355d04"
+    }
+  ]
+}

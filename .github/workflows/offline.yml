@@ -1,0 +1,31 @@
+name: Offline regression
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - name: Check CSV acceptance against the saved baseline
+        run: bash scripts/check-offline.sh
+      - name: Run Go tests and vet
+        env:
+          GOPROXY: 'off'
+          GOTOOLCHAIN: local
+        run: |
+          go test ./...
+          go vet ./...

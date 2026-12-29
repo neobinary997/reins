@@ -123,7 +123,19 @@ if err != nil {
 
 ### 流式输出
 
-将上面程序中从 `agent.Run` 到打印结果的几行换成下面的代码。设置 `OnTextDelta` 后，OpenAI 适配器会边接收边交付文本。普通 `Run` 仍一次返回完整结果。
+在仓库根目录运行[图书查询示例](examples/streaming/main.go)即可离线体验。预设模型先分段说明要查的书名，再调用馆藏工具，最后根据查询结果分段作答。示例刻意放慢了片段显示速度，按 Ctrl+C 可以中断。
+
+```sh
+go run ./examples/streaming
+```
+
+```text
+我来查一下《星图手册》的馆藏位置。
+找到了，请到二楼 A-17 书架取书。
+completed · 2 步 · 1 次查询
+```
+
+在[最小示例](#运行最小示例)中，将调用 `agent.Run` 到打印结果的几行换成下面的代码。设置 `OnTextDelta` 后，OpenAI 适配器会边接收边交付文本。普通 `Run` 仍一次返回完整结果。
 
 ```go
 result, err := agent.RunWith(context.Background(), "怎么运行测试？", reins.RunOptions{
@@ -182,7 +194,7 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 | [`eval`](eval) | 用 Trace 和外部证据评测一次运行，比较两组实验报告 | [离线评测](eval/example_test.go) · [逐例比较](eval/compare_example_test.go) |
 | [`batch`](batch) | 管理样本环境和并发执行，生成每轮实验，归档并比较两版批次 | [运行与比较](batch/example_test.go) · [环境重置](docs/batch.md#环境如何重置) |
 
-文件读写、测试命令、Docker 隔离和 CSV 验收规则都在 [Coding Agent 示例](examples/coding)中。换成其他领域时，应用可以替换模型、工具和检查函数，沿用相同的执行循环。
+文件读写、测试命令、Docker 隔离和 CSV 验收规则都在 [Coding Agent 示例](examples/coding)中。[图书查询测试](examples/streaming/main_test.go)沿用相同的执行循环，通过 `eval.OutputEquals` 核对馆藏位置。查错书架时运行正常完成，评测判为失败。仅开启流式预览、未采集最终答复时，该检查返回证据不足。
 
 ## 开发与验证
 
@@ -249,7 +261,7 @@ bash scripts/check-offline.sh
 - [x] 支持[文本流式输出](#流式输出)，可按步骤显示模型回复并随时取消运行。
 - [ ] 支持长时间人工审批和跨进程恢复运行。
 - [x] 提供[离线 CI 回归检查](.github/workflows/offline.yml)，按应用指定的[必选检查](examples/coding/README.md#用退出码拦截回归)拦截回归和无法判定的结果。
-- [ ] 用一个非编程场景验证通用性，确保更换领域时无需修改内核。
+- [x] 用[图书查询](examples/streaming)验证非编程场景，沿用内核完成工具调用、流式展示和离线评测。
 
 ## 名字与标志
 

@@ -20,6 +20,9 @@ type RunOptions struct {
 	CheckTool func(context.Context, ToolCall) (bool, error)
 	// Observe receives events synchronously in run order, even during shutdown.
 	Observe func(context.Context, Event)
+	// Capture is trusted with raw content. Return a zero Content to omit an
+	// item. By default no raw content is collected.
+	Capture func(context.Context, CaptureItem) trace.Content
 }
 
 type execution struct {
@@ -48,21 +51,23 @@ func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Res
 		return Result{}, err
 	}
 	x := execution{agent: a, opts: opts}
-	result := &x.result
-	*result = Result{
+	x.result = Result{
 		Messages: []Message{{Role: RoleUser, Text: input}},
 		Trace: trace.Run{
 			Record:  trace.Record{ID: id, StartedAt: time.Now(), Status: trace.Running},
 			Version: 1, AgentID: a.id,
 		},
 	}
+	result := &x.result
+	result.Trace.Input = x.capture(ctx, id, TaskInput, input)
+	result.Trace.Output = trace.Content{State: trace.NotProduced}
 	x.emit(ctx, RunStarted, "", result.Trace.Record, "", "")
 	for i := range opts.MaxSteps {
 		number := i + 1
 		if err := ctx.Err(); err != nil {
 			return x.finish(ctx, trace.ContextCanceled, err)
 		}
-		req := Request{Messages: cloneMessages(result.Messages), Tools: cloneDefinitions(a.definitions)}
+		req := Request{Messages: result.Messages, Tools: a.definitions}
 		step := trace.Step{
 			Record: trace.Record{ID: fmt.Sprintf("%s/%d", id, number), StartedAt: time.Now(), Status: trace.Running},
 			RunID:  id, Number: number,
@@ -74,6 +79,7 @@ func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Res
 			result.Messages = append(result.Messages, Message{Role: RoleAssistant, Text: reply.Text, Calls: calls})
 			if len(calls) == 0 {
 				result.Output = reply.Text
+				result.Trace.Output = x.capture(ctx, id, FinalOutput, reply.Text)
 			} else {
 				reason, err = x.executeBatch(ctx, calls, &step)
 			}
@@ -98,7 +104,9 @@ func (x *execution) generate(ctx context.Context, req Request, step *trace.Step)
 	call := trace.ModelCall{
 		Record: trace.Record{ID: step.ID + "/model", Status: trace.Pending},
 		StepID: step.ID, Model: x.agent.model.Name,
+		Input: trace.Content{State: trace.NotProduced}, Reply: trace.Content{State: trace.NotProduced},
 	}
+	snapshot := Request{Messages: cloneMessages(req.Messages), Tools: cloneDefinitions(req.Tools)}
 	x.emit(ctx, ModelStarting, step.ID, call.Record, call.Model, "")
 	if err := ctx.Err(); err != nil {
 		finishRecord(&call.Record, trace.ContextCanceled)
@@ -107,7 +115,8 @@ func (x *execution) generate(ctx context.Context, req Request, step *trace.Step)
 		return Reply{}, trace.ContextCanceled, err
 	}
 	call.StartedAt = time.Now()
-	reply, err := x.agent.model.Generate(ctx, req)
+	reply, err := x.agent.model.Generate(ctx, snapshot)
+	modelErr := err
 	call.Attempts = recordAttempts(call.ID, reply.Attempts)
 	switch reply.FinishReason {
 	case FinishStop, FinishToolCalls, FinishLength:
@@ -123,6 +132,15 @@ func (x *execution) generate(ctx context.Context, req Request, step *trace.Step)
 		reason, err = trace.InvalidResponse, ErrInvalidResponse
 	}
 	finishRecord(&call.Record, reason)
+	call.Input = x.capture(ctx, call.ID, ModelInput, req)
+	if modelErr == nil || reply.FinishReason != "" || reply.Text != "" || len(reply.Calls) > 0 {
+		call.Reply = x.capture(ctx, call.ID, ModelReply, reply)
+	}
+	call.ErrorText = x.capture(ctx, call.ID, ErrorText, modelErr)
+	for i, report := range reply.Attempts {
+		attempt := &call.Attempts[i]
+		attempt.ErrorText = x.capture(ctx, attempt.ID, ErrorText, report.Err)
+	}
 	step.ModelCall = call
 	for _, attempt := range call.Attempts {
 		x.emit(ctx, AttemptReported, step.ID, attempt.Record, attempt.Model, "")
@@ -170,6 +188,7 @@ func (x *execution) finish(ctx context.Context, reason trace.StopReason, err err
 
 func finishRecord(record *trace.Record, reason trace.StopReason) {
 	record.EndedAt = time.Now()
+	record.ErrorText = trace.Content{State: trace.NotProduced}
 	switch reason {
 	case trace.Completed:
 		record.Status = trace.Succeeded

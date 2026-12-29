@@ -94,6 +94,9 @@ func (x *execution) executeBatch(ctx context.Context, calls []ToolCall, step *tr
 			Record: trace.Record{ID: fmt.Sprintf("%s/tool/%d", step.ID, i+1), Status: trace.Pending},
 			StepID: step.ID, Name: call.Name, CallID: call.ID, RequestedAt: step.ModelCall.EndedAt, ResultSource: "loop",
 		}
+		record := &step.ToolCalls[i]
+		record.ErrorText = trace.Content{State: trace.NotProduced}
+		record.Arguments = x.capture(ctx, record.ID, ToolArguments, []byte(call.Arguments))
 		x.emit(ctx, ToolRequested, step.ID, step.ToolCalls[i].Record, call.Name, call.ID)
 	}
 	for i, call := range calls {
@@ -105,7 +108,13 @@ func (x *execution) executeBatch(ctx context.Context, calls []ToolCall, step *tr
 			value.Content, failure = x.execute(ctx, call, record)
 		}
 		value.ErrorKind = record.ErrorKind
-		record.EndedAt = time.Now()
+		if record.EndedAt.IsZero() {
+			record.EndedAt = time.Now()
+		}
+		record.Result = trace.Content{State: trace.NotProduced}
+		if record.ResultSource == "tool" {
+			record.Result = x.capture(ctx, record.ID, ToolOutput, value.Content)
+		}
 		x.result.Messages = append(x.result.Messages, Message{Role: RoleTool, Result: &value})
 		x.emit(ctx, ToolFinished, step.ID, record.Record, call.Name, call.ID)
 	}
@@ -132,6 +141,7 @@ func (x *execution) execute(ctx context.Context, call ToolCall, record *trace.To
 		snapshot := call
 		snapshot.Arguments = slices.Clone(call.Arguments)
 		allowed, err := x.opts.CheckTool(ctx, snapshot)
+		record.ErrorText = x.capture(ctx, record.ID, ErrorText, err)
 		switch {
 		case ctx.Err() != nil:
 			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
@@ -155,15 +165,19 @@ func (x *execution) execute(ctx context.Context, call ToolCall, record *trace.To
 	record.StartedAt = time.Now()
 	record.ResultSource = "tool"
 	content, err := tool.Execute(ctx, slices.Clone(call.Arguments))
+	record.EndedAt = time.Now()
 	switch {
 	case err == nil:
 		record.Status = trace.Succeeded
 	case ctx.Err() != nil:
 		record.Status, record.ErrorKind = trace.Canceled, "outcome_unknown"
 		record.ResultSource = "loop"
-		return "", err
 	default:
 		record.Status, record.ErrorKind = trace.Failed, "tool_error"
+	}
+	record.ErrorText = x.capture(ctx, record.ID, ErrorText, err)
+	if record.Status == trace.Canceled {
+		return "", err
 	}
 	return content, nil
 }

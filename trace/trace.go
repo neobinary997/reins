@@ -1,4 +1,4 @@
-// Package trace defines content-free execution records shared by runners and evaluators.
+// Package trace defines execution records shared by runners and evaluators.
 package trace
 
 import "time"
@@ -35,6 +35,7 @@ type Record struct {
 	StartedAt time.Time
 	EndedAt   time.Time
 	ErrorKind string
+	ErrorText Content
 }
 
 // Run records one invocation of an agent.
@@ -44,6 +45,8 @@ type Run struct {
 	AgentID    string
 	StopReason StopReason
 	Steps      []Step
+	Input      Content
+	Output     Content
 }
 
 // Step groups one model decision and the work it requests.
@@ -62,6 +65,8 @@ type ModelCall struct {
 	Model        string
 	FinishReason string
 	Attempts     []Attempt
+	Input        Content
+	Reply        Content
 }
 
 // Attempt is a provider request observed by the adapter. A nil token count
@@ -84,4 +89,6 @@ type ToolCall struct {
 	Name         string
 	RequestedAt  time.Time
 	ResultSource string
+	Arguments    Content
+	Result       Content
 }

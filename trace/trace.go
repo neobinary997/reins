@@ -10,6 +10,7 @@ const (
 	Succeeded Status = "succeeded"
 	Failed    Status = "failed"
 	Canceled  Status = "canceled"
+	Stopped   Status = "stopped"
 )
 
 // StopReason explains why execution stopped, independently of task success.
@@ -20,6 +21,7 @@ const (
 	ModelError      StopReason = "model_error"
 	InvalidResponse StopReason = "invalid_response"
 	ContextCanceled StopReason = "context_canceled"
+	StepLimit       StopReason = "step_limit"
 )
 
 // Record contains the common facts of an operation. ErrorKind never contains raw error text.
@@ -46,6 +48,7 @@ type Step struct {
 	RunID     string
 	Number    int
 	ModelCall ModelCall
+	ToolCalls []ToolCall
 }
 
 // ModelCall records a logical model call, excluding the prompt and reply contents.
@@ -54,4 +57,14 @@ type ModelCall struct {
 	StepID       string
 	Model        string
 	FinishReason string
+}
+
+// ToolCall records a request in model order. StartedAt is zero if execution never began.
+type ToolCall struct {
+	Record
+	StepID       string
+	CallID       string
+	Name         string
+	RequestedAt  time.Time
+	ResultSource string
 }

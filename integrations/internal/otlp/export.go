@@ -173,7 +173,7 @@ func Post(ctx context.Context, client *http.Client, endpoint, typ string, header
 	defer resp.Body.Close()
 	if !slices.Contains(codes, resp.StatusCode) {
 		state := Rejected
-		if resp.StatusCode >= 500 || resp.StatusCode < 300 || resp.StatusCode == 408 {
+		if resp.StatusCode >= 500 || resp.StatusCode < 400 || resp.StatusCode == 408 {
 			state = Unknown
 		}
 		return Reply{}, state, HTTPError(resp.StatusCode)

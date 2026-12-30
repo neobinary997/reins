@@ -95,7 +95,7 @@ func TestTrace(t *testing.T) {
 func TestIsolation(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("redirected") }))
 	defer target.Close()
-	for _, code := range []int{401, 307, 0} {
+	for _, code := range []int{401, 303, 307, 0} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			io.Copy(io.Discard, r.Body)
 			if code == 0 {
@@ -109,6 +109,9 @@ func TestIsolation(t *testing.T) {
 		c, _ := langfuse.New(config(srv.URL))
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		out, err := c.ExportTrace(ctx, run("id"))
+		if code >= 300 && code < 400 && out.State != otel.Unknown {
+			t.Error("ambiguous redirect", out.State)
+		}
 		cancel()
 		srv.Close()
 		if code == 0 && !errors.Is(err, context.DeadlineExceeded) || code != 0 && !errors.Is(err, otel.HTTPError(code)) || strings.Contains(fmt.Sprint(out, err), "SECRET_") {

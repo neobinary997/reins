@@ -270,3 +270,22 @@ func TestMissingSuccessfulAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUntimedFailure(t *testing.T) {
+	r := sample()
+	m := &r.Steps[0].ModelCall
+	a := m.Attempts[0]
+	a.ID = "retry"
+	a.Number = 2
+	m.Attempts = []trace.Attempt{{Record: trace.Record{ID: "first", Status: trace.Failed, ErrorKind: "timeout"}, ModelCallID: m.ID, Number: 1, Provider: "SECRET_provider"}, a}
+	e := receive(t, func(req *collector.ExportTraceServiceRequest) {
+		spans := req.ResourceSpans[0].ScopeSpans[0].Spans
+		model := spans[2]
+		if len(spans) != 4 || model.GetStatus().GetCode() == ot.Status_STATUS_CODE_ERROR || lifecycleAttr(model.Attributes, "reins.untimed.attempt.1/1.error.type").GetStringValue() != "timeout" {
+			t.Error("lost attribution")
+		}
+	})
+	if _, err := e.Export(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+}

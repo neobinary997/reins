@@ -148,7 +148,11 @@ func (t *tree) add(parent *ot.Span, kind, path string, r trace.Record, at time.T
 			at = r.EndedAt
 		}
 		if at.IsZero() {
-			parent.Attributes = append(parent.Attributes, num("reins.untimed."+kind+"."+path, 1))
+			prefix := "reins.untimed." + kind + "." + path
+			parent.Attributes = append(parent.Attributes, num(prefix, 1))
+			for _, kv := range attrs {
+				parent.Attributes = append(parent.Attributes, &attr{Key: prefix + "." + kv.Key, Value: kv.Value})
+			}
 			t.warn("missing " + kind + " time")
 			return nil
 		}

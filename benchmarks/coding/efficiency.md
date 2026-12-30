@@ -80,6 +80,26 @@ REINS_TEST_DOCKER=1 go test -count=1 -timeout=12m -v -run '^TestDocker(FinishHin
 go test -count=1 -v -run '^Test(Search|ToolDiagnostics|FinishCLI|CodingArchive)' ./benchmarks/coding
 ```
 
+### Qwen 单题试跑
+
+2026-12-30 用 `qwen4-35b-a3b` 串行试跑首轮用量最低的 `eval-snapshot-isolation`。临时任务目录只保留这道题，沿用原始历史快照、工具和两套测试。两组均使用 `coding-v1`，各限 20 步、5 分钟、150,000 Token，先跑原提示，再开启 `search-v1`。这次试跑只检查单题行为，完整三题的采用评测仍待进行。
+
+| 归档 | 结果 | 请求 | 输入 Token | 输出 Token | 成功读取 | 重读（其中同范围） | 返回字节（其中重复） |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [原提示](baselines/qwen4-35b-a3b-eval-snapshot/base.json) | 三项通过 | 11 | 63,907 | 5,746 | 11 | 0（0） | 25,997（0） |
+| [搜索提示](baselines/qwen4-35b-a3b-eval-snapshot/search.json) | 预算中断，未知 | 18 | 153,868 | 7,412 | 17 | 4（3） | 40,777（11,295） |
+
+对照组第 10 步通过整包公开测试，第 11 步回答。搜索组第 16 步预警，第 18 步返回后累计 161,280 Token，超过阈值 11,280，未发出第 19 次请求。工作区版本仍为零，没有可判定的最终复测结果。两组合计 230,933 Token，配对分母为零。仅在一次中断中观察到同范围重读，无法据此判断是否普遍存在或归因于提示。保留完整历史，搜索策略继续默认关闭。
+
+在仓库根目录离线复核，预期 `pairs=0`、`inconclusive=1`。两份归档均未启用 `-inputs`。
+
+```sh
+dir=benchmarks/coding/baselines/qwen4-35b-a3b-eval-snapshot
+go run ./cmd/codingbench summary "$dir/base.json"
+go run ./cmd/codingbench summary "$dir/search.json"
+go run ./cmd/codingbench compare "$dir/base.json" "$dir/search.json"
+```
+
 ## P0.3.4 · 配对评测与采用条件
 
 1. **冻结条件**。保持题集、初始快照、公开和独立测试、模型编码、工具、步数、时限、调度和用量预算一致。预算条件进入实验记录和套件版本。策略版本进入 `Variant`。原归档用于诊断，新增预算后重新取得同预算的对照，不改写原归档绕过比较校验。

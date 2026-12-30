@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "config": {
+    "model": "qwen4-35b-a3b",
+    "repeats": 1,
+    "parallelism": 1,
+    "maxSteps": 20,
+    "timeout": "5m"
+  },
+  "budget": {
+    "maxTokens": 150000,
+    "InputTokens": 63907,
+    "OutputTokens": 5746,
+    "InputComplete": true,
+    "OutputComplete": true
+  },
+  "batch": {
+    "ID": "bailian-qwen4-35b-a3b-coding-v1-c23833abf52b9751e9f3b594bae07b6d",
+    "Variant": "bailian-qwen4-35b-a3b-coding-v1",
+    "SuiteRevision": "reins-history-v1/steps=20/timeout=5m0s/max-tokens=150000",
+    "Repeats": 1,
+    "Cases": [
+      {
+        "ID": "eval-snapshot-isolation",
+        "Required": [
+          "completed",
+          "public_tests",
+          "acceptance_tests"
+        ]
+      }
+    ],
+    "Samples": [
+      {
+        "Round": 1,
+        "CaseID": "eval-snapshot-isolation",
+        "Status": "completed",
+        "RunID": "4266a637be624e2c91016e4bbfbd1f14",
+        "StopReason": "completed",
+        "Stages": null,
+        "Report": {
+          "RunID": "4266a637be624e2c91016e4bbfbd1f14",
+          "CaseID": "eval-snapshot-isolation",
+          "Summary": {
+            "Steps": 11,
+            "ModelCalls": 11,
+            "Attempts": 11,
+            "ToolCalls": 16,
+            "ToolsStarted": 16,
+            "Duration": 75939860458,
+            "Usage": {
+              "InputTokens": 63907,
+              "OutputTokens": 5746,
+              "InputComplete": true,
+              "OutputComplete": true
+            }
+          },
+          "Results": [
+            {
+              "Name": "completed",
+              "Status": "pass",
+              "Reason": "agent completed"
+            },
+            {
+              "Name": "public_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            },
+            {
+              "Name": "acceptance_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            }
+          ],
+          "Errors": null
+        }
+      }
+    ]
+  },
+  "diagnostics": {
+    "4266a637be624e2c91016e4bbfbd1f14": {
+      "round": 1,
+      "caseID": "eval-snapshot-isolation",
+      "workspaceVersion": 1,
+      "firstPublicPassStep": 10,
+      "stepsAfterPublicPass": 1,
+      "repeatedTests": 0,
+      "readBytes": 25997,
+      "repeatedReadBytes": 0,
+      "reads": {
+        "calls": 11,
+        "rereads": 0,
+        "exactRereads": 0
+      }
+    }
+  }
+}

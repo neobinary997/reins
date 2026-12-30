@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "config": {
+    "model": "qwen4-35b-a3b",
+    "readStrategy": "search-v1",
+    "repeats": 1,
+    "parallelism": 1,
+    "maxSteps": 20,
+    "timeout": "5m"
+  },
+  "budget": {
+    "maxTokens": 150000,
+    "InputTokens": 153868,
+    "OutputTokens": 7412,
+    "InputComplete": true,
+    "OutputComplete": true
+  },
+  "batch": {
+    "ID": "bailian-qwen4-35b-a3b-coding-v1-search-v1-2fee067528097435d9ff4e2d4a44dcf3",
+    "Variant": "bailian-qwen4-35b-a3b-coding-v1-search-v1",
+    "SuiteRevision": "reins-history-v1/steps=20/timeout=5m0s/max-tokens=150000",
+    "Repeats": 1,
+    "Cases": [
+      {
+        "ID": "eval-snapshot-isolation",
+        "Required": [
+          "completed",
+          "public_tests",
+          "acceptance_tests"
+        ]
+      }
+    ],
+    "Samples": [
+      {
+        "Round": 1,
+        "CaseID": "eval-snapshot-isolation",
+        "Status": "error",
+        "RunID": "7cbae67a8923d99e56963a8d0f43d46d",
+        "StopReason": "context_canceled",
+        "Stages": [
+          "run"
+        ],
+        "Report": {
+          "RunID": "7cbae67a8923d99e56963a8d0f43d46d",
+          "CaseID": "eval-snapshot-isolation",
+          "Summary": {
+            "Steps": 18,
+            "ModelCalls": 18,
+            "Attempts": 18,
+            "ToolCalls": 30,
+            "ToolsStarted": 30,
+            "Duration": 102766360917,
+            "Usage": {
+              "InputTokens": 153868,
+              "OutputTokens": 7412,
+              "InputComplete": true,
+              "OutputComplete": true
+            }
+          },
+          "Results": [
+            {
+              "Name": "completed",
+              "Status": "insufficient_evidence",
+              "Reason": "agent did not finish normally"
+            },
+            {
+              "Name": "public_tests",
+              "Status": "insufficient_evidence",
+              "Reason": "missing test report"
+            },
+            {
+              "Name": "acceptance_tests",
+              "Status": "insufficient_evidence",
+              "Reason": "missing test report"
+            }
+          ],
+          "Errors": null
+        }
+      }
+    ]
+  },
+  "diagnostics": {
+    "7cbae67a8923d99e56963a8d0f43d46d": {
+      "round": 1,
+      "caseID": "eval-snapshot-isolation",
+      "warningStep": 16,
+      "budgetEvent": "budget_exhausted",
+      "workspaceVersion": 0,
+      "repeatedTests": 1,
+      "readBytes": 40777,
+      "repeatedReadBytes": 11295,
+      "reads": {
+        "calls": 17,
+        "rereads": 4,
+        "exactRereads": 3
+      }
+    }
+  }
+}

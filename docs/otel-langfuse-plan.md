@@ -205,6 +205,25 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 | 任务布尔成绩 | 1 | 0 |
 | 原始源码、模型正文、测试文本 | 不可见 | 不可见 |
 
+### 发布前评审复验
+
+以 `b6ad722` 为基线，逐项复现并修复 7 个问题。用原评审的 7 组独立反例重跑全部通过。以下回归测试已随修复提交，在子模块运行 `GOWORK=off GOPROXY=off go test -count=1 ./otel ./langfuse` 即可复验。
+
+| 变更 | 回归断言 |
+| --- | --- |
+| 1e8b2c9、6750c1a | TestLegacyReplyUsage 区分丢失成功重试和回复前取消。TestUntimedModelUsage 保留模型事件或父级属性上的小计、已知零及完整性 |
+| 7fb6c43、6604b3e | TestReportTraceBinding 拒绝版本和显式父链冲突，允许省略旧记录的父 ID。TestBatchCheckAliases 拒绝跨样本的检查别名冲突，两种错误均零请求 |
+| 70ab7a4 | TestBatchMalformedTraceReceipt 注入错误编码的拒收数，3 条 Trace 均为 unknown，评分请求从 4 降到 0。合法空回执仍成功 |
+| b94af45、df7a46e | TestToolAfterModel 拒绝早于模型回复的工具请求、开始或结束时间。TestEndpointPorts 校验两个构造器的端口边界 |
+
+**本机真实联调**　按 [Collector 示例](integrations/opentelemetry.md#本地验收)和 [Langfuse 示例](integrations/langfuse.md#本机复现)生成两组新归档，单独用第二组 compatible 记录执行 TestLiveTrace 和 TestLiveScores。调用预设模型，无外部模型请求。本轮通过服务日志和 API 回读验收，未复查 UI 或 Cloud。
+
+- Collector 镜像标签 `0.140.0`，arm64 镜像 ID 前缀 `6852803128c9`，启动日志显示 `service.version=0.140.1`。两条 CSV 各收到 1/4/4/5/4 个 Span，均有一次 timeout。额外用合成历史记录验证，缺重试的模型仅有双向小计 2、完整度为 false，缺结束时间的模型降级为事件，双向小计 0、完整度为 true。
+- 自托管 Langfuse 4.107.0 的 Observations v2 和 v3/scores 回读确认，compatible 的 `1081a5622f86fefde2f1c8e27f918365` 和 regression 的 `6f34f799d5f7e06e135ca511f40b209a` 各有 18 个观测、5 条评分。实验用例 ID 均为 `0d0de20caef50ee2fba48416041cb803`。TestCompatibility 从 pass 变为 fail，任务分从 true 变为 false。另验 4 个库存实验的 8 条 Trace、未知用量及已知用量 10 输入 / 15 输出。
+- e58669b 的 TestLiveScores 对 `12acbf2a0c5fadf0dc676d1e45287903` 原位更新 v1 的 instruction，读到 insufficient_evidence → pass，评分仍为 5 条。提交原报告为 v2 后读到 10 个唯一 ID，v1 保留 pass，v2 为 insufficient_evidence，两版任务分均为 true。
+- 错误密钥返回 401/rejected。Web 和 Worker 日志未匹配到合成标记。已移除本次容器、项目卷和凭证，8 个归档及索引文件校验和未变。停服后离线比较输出逐字节一致，`bash scripts/check-offline.sh` 通过。
+- Go 1.27.5 两个模块及 Go 1.26.0 子模块的 test、vet、race 通过。子模块 `go mod verify` 和 `go mod tidy -diff` 通过。未推送、未执行托管 CI、未打标签。
+
 ### 每次交付前的检查
 
 根目录的 `go test ./...` 不会自动进入嵌套模块。分别执行以下命令，按改动范围补充竞态测试。子模块命令须在 M1 建立后执行。

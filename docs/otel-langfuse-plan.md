@@ -22,7 +22,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 | 阶段 | 交付物 | 通过条件 | 进度 |
 | --- | --- | --- | --- |
 | M1 | 通用 OTLP 导出器 | 标准 Collector 还原调用树，重试、用量和错误不失真 | 已通过 |
-| M2 | Langfuse Trace 适配 | 本地实例可查完整执行过程，默认无正文 | 未开始 |
+| M2 | Langfuse Trace 适配 | 本地实例可查完整执行过程，默认无正文 | 已通过 |
 | M3 | Langfuse Scores | 检查结果正确关联，可独立补传，不重复计分 | 未开始 |
 | M4 | Langfuse Experiments | 两组配置按相同用例对齐，多轮不覆盖 | 未开始 |
 | M5 | 示例、CI、文档与发布准备 | 从干净环境复现 CSV 回归，验证两个 Go 模块 | 未开始 |
@@ -61,7 +61,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ## M1　通用 OpenTelemetry 导出器
 
-**验证记录**　Go 1.27.5 darwin/arm64，根模块 Go 1.22 未改。子模块 Go 1.26，使用 Reins v0.1.0、OTLP proto v1.12.0 和 GenAI semconv v1.37.0 的模型名、工具名及双向 Token 属性。起始基线命令全部通过（沙箱最初不能写 Go 缓存，获准重跑）。归档位于 `$TMPDIR/tmp.ZXYyClkcBE`，Run 为 `b2d46f8732a09ead68b9b7340dbabd20` 和 `ad048dac70989da253dae6006b90d0e8`，只有 TestCompatibility 回归。
+**验证记录**　提交 6777463。Go 1.27.5 darwin/arm64，根模块 Go 1.22 未改。子模块 Go 1.26，使用 Reins v0.1.0、OTLP proto v1.12.0 和 GenAI semconv v1.37.0 的模型名、工具名及双向 Token 属性。起始基线命令全部通过（沙箱最初不能写 Go 缓存，获准重跑）。归档位于 `$TMPDIR/tmp.ZXYyClkcBE`，Run 为 `b2d46f8732a09ead68b9b7340dbabd20` 和 `ad048dac70989da253dae6006b90d0e8`，只有 TestCompatibility 回归。
 
 本机 Collector 0.140.0 使用 [debug 配置](../integrations/testdata/collector.yaml)。在子模块设置 REINS_CSV_RUN 指向第一份 Run JSON、REINS_OTLP_ENDPOINT 为 http://127.0.0.1:14318/v1/traces，执行 `go test -v -run TestCollectorCSV ./otel`。解码断言全部时间和父链，debug 输出为 1/4/4/5/4，根 f4a6a04fc1147df9，首步模型 9f7303070910b7b0 下两个请求分别为 timeout、成功，末步 stop。无转发。其余错误注入及审批生命周期由本地测试验证。缺失时间的子记录降级为最近有时间祖先的事件或计数，返回诊断。
 
@@ -96,19 +96,21 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ## M2　Langfuse 执行轨迹
 
+**验证记录**　Docker 29.8.2，使用 [隔离脚本](../integrations/testdata/langfuse.sh) 启动 OSS 4.107.0，OpenAPI 4。加载临时 client.env，设置 REINS_LANGFUSE_LIVE=1 和 REINS_CSV_RUN 后在子模块执行 `go test -count=1 -run TestLiveTrace -v ./langfuse`。为避免重复写入，每次使用新的合成 Run ID。Observations v2 回读 3734dc7b843f148db1af4d69d6c872d3 与 57a76f3e9f2e92a8965c9bcff36f607f，各 1 agent、4 generation、9 span、4 tool、1 次请求错误，父链正确。前者用量空，后者输入 10、输出 15，UI 显示 25 tokens 和失败重试。开启合成正文后平台无输入输出，Web/Worker 日志标记计数为零。非空请求实际返回 JSON 队列凭据，重复发送会出现重复观测。只验证自托管 Bearer，未验证 Cloud。停服后的完整离线复验见 M5。
+
 ### 实施任务
 
-- [ ] 首先选定能支持计划功能的 Langfuse v4 实例，记录镜像版本、部署方式和公开 API 版本。优先本地隔离项目，使用合成数据。检查 Cloud 与自部署的认证差异，只声明实测范围。
-- [ ] 实现显式配置和环境变量入口。读取 `LANGFUSE_BASE_URL`、`LANGFUSE_PROJECT_ID`、`LANGFUSE_SECRET_KEY`。缺少任一必要值即返回配置错误，不回退到默认云地址。校验地址，远程默认 HTTPS，保留自部署代理路径前缀。
-- [ ] 按[官方 OTLP 接入指南](https://langfuse.com/integrations/native/opentelemetry)发送到 `/api/public/otel/v1/traces`。v4 使用 Bearer 密钥、`langfuse-project-id` 和 `x-langfuse-ingestion-version: 4`。不同版本只在已有实测需求时增加适配。
-- [ ] 在通用 Span 上增加 Langfuse 专属类型。依次映射为 agent、span、generation、span、tool。需检索和聚合的安全属性传播至相关子 Span。禁止把原始用户输入或项目内容塞入 Baggage。
-- [ ] 增加显式启用的本地联调入口和部署说明。测试失败只清理本次创建的资源，避免干扰已有实例、卷和项目。
+- [x] 首先选定能支持计划功能的 Langfuse v4 实例，记录镜像版本、部署方式和公开 API 版本。优先本地隔离项目，使用合成数据。检查 Cloud 与自部署的认证差异，只声明实测范围。
+- [x] 实现显式配置和环境变量入口。读取 `LANGFUSE_BASE_URL`、`LANGFUSE_PROJECT_ID`、`LANGFUSE_SECRET_KEY`。缺少任一必要值即返回配置错误，不回退到默认云地址。校验地址，远程默认 HTTPS，保留自部署代理路径前缀。
+- [x] 按[官方 OTLP 接入指南](https://langfuse.com/integrations/native/opentelemetry)发送到 `/api/public/otel/v1/traces`。v4 使用 Bearer 密钥、`langfuse-project-id` 和 `x-langfuse-ingestion-version: 4`。不同版本只在已有实测需求时增加适配。
+- [x] 在通用 Span 上增加 Langfuse 专属类型。依次映射为 agent、span、generation、span、tool。需检索和聚合的安全属性传播至相关子 Span。禁止把原始用户输入或项目内容塞入 Baggage。
+- [x] 增加显式启用的本地联调入口和部署说明。测试失败只清理本次创建的资源，避免干扰已有实例、卷和项目。
 
 ### 验收
 
-- [ ] 模拟端验证路径前缀、尾斜杠、请求头、缺配置、无效密钥、重定向和超时。相同 Trace 通过 M1 与 M2 导出时 ID、父链、时间和状态一致。通用路径没有 Langfuse 专属属性。
-- [ ] 在实际实例按 Trace ID 检索 CSV 的完整调用树。UI 显示 4 个逻辑模型调用和一次失败后成功的重试，工具不被归为模型调用。预设 CSV 没有 Token 数，另用具有已知用量的合成记录核对平台总数及未知值。
-- [ ] 开启本地正文采集再导出，核对网络负载、平台详情和错误日志均无合成敏感标记。停掉接收端后，原有 Run、归档及离线比较照常可用。
+- [x] 模拟端验证路径前缀、尾斜杠、请求头、缺配置、无效密钥、重定向和超时。相同 Trace 通过 M1 与 M2 导出时 ID、父链、时间和状态一致。通用路径没有 Langfuse 专属属性。
+- [x] 在实际实例按 Trace ID 检索 CSV 的完整调用树。UI 显示 4 个逻辑模型调用和一次失败后成功的重试，工具不被归为模型调用。预设 CSV 没有 Token 数，另用具有已知用量的合成记录核对平台总数及未知值。
+- [x] 开启本地正文采集再导出，核对网络负载、平台详情和错误日志均无合成敏感标记。停掉接收端后，原有 Run、归档及离线比较照常可用。
 
 ## M3　评分同步与历史补传
 

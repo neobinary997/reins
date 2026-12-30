@@ -1,193 +1,60 @@
+// Package otel exports completed Reins records over OTLP/HTTP without installing a provider.
 package otel
 
 import (
-	"bytes"
 	"context"
-	"errors"
-	"fmt"
-	"io"
-	"maps"
-	"mime"
-	"net"
-	"net/http"
-	"net/url"
-	"path"
-	"regexp"
-	"strings"
 
+	"github.com/neobinary997/reins/integrations/internal/otlp"
 	"github.com/neobinary997/reins/trace"
-	collector "go.opentelemetry.io/proto/otlp/collector/trace/v1"
-	"google.golang.org/protobuf/proto"
 )
 
-// Config uses a full traces endpoint. Aliases maps reviewed model, provider
-// and tool names to safe labels. Unlisted names are hashed.
-type Config struct {
-	Endpoint, ServiceName string
-	Client                *http.Client
-	Aliases               map[string]string
-}
+// Config sets the full traces URL, service name, optional HTTP client and safe aliases.
+type Config = otlp.Config
 
-// State describes receipt, not visibility in the destination.
-type State string
+// Result reports receipt and diagnostics without any server text.
+type Result = otlp.Result
+
+// State describes receipt, independently of visibility at the destination.
+type State = otlp.State
+
+// HTTPError retains the status code, omitting URLs and bodies.
+type HTTPError = otlp.HTTPError
 
 const (
-	NotAttempted State = ""
-	Accepted     State = "accepted"
-	Rejected     State = "rejected"
-	Unknown      State = "unknown"
-	Partial      State = "partial"
-	Warning      State = "warning"
+	NotAttempted = otlp.NotAttempted
+	Accepted     = otlp.Accepted
+	Rejected     = otlp.Rejected
+	Unknown      = otlp.Unknown
+	Partial      = otlp.Partial
+	Warning      = otlp.Warning
 )
-
-// Result reports only aggregate refusals. Diagnostics never include server text.
-type Result struct {
-	TraceID, RootID string
-	State           State
-	Spans           int
-	RejectedSpans   int64
-	Diagnostics     []string
-}
 
 var (
-	ErrConfig    = errors.New("invalid exporter configuration")
-	ErrInput     = errors.New("inconsistent or incomplete export input")
-	ErrSize      = errors.New("export size limit exceeded")
-	ErrResponse  = errors.New("invalid export response")
-	ErrTransport = errors.New("export transport failed")
-	ErrPartial   = errors.New("partial rejection")
+	ErrConfig    = otlp.ErrConfig
+	ErrInput     = otlp.ErrInput
+	ErrSize      = otlp.ErrSize
+	ErrResponse  = otlp.ErrResponse
+	ErrTransport = otlp.ErrTransport
+	ErrPartial   = otlp.ErrPartial
 )
 
-// HTTPError reports the status code without exposing URLs or response bodies.
-type HTTPError int
-
-func (e HTTPError) Error() string        { return fmt.Sprintf("export HTTP %d", int(e)) }
-func (e HTTPError) Is(target error) bool { return e == 413 && target == ErrSize }
-
-// Exporter is safe for concurrent exports with independent immutable records.
-type Exporter struct{ cfg Config }
-
-var safe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
-
-func validURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.ContainsAny(raw, "#%\\") || u.Path != "" && path.Clean(u.Path) != u.Path {
-		return false
-	}
-	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
-}
+// Exporter supports concurrent calls with independent immutable records.
+type Exporter struct{ sender *otlp.Exporter }
 
 // New validates configuration without contacting the collector.
 func New(cfg Config) (*Exporter, error) {
-	if !validURL(cfg.Endpoint) || !strings.HasSuffix(cfg.Endpoint, "/v1/traces") || !safe.MatchString(cfg.ServiceName) {
-		return nil, ErrConfig
+	sender, err := otlp.New(cfg)
+	if err != nil {
+		return nil, err
 	}
-	for _, alias := range cfg.Aliases {
-		if !safe.MatchString(alias) {
-			return nil, ErrConfig
-		}
-	}
-	cfg.Aliases = maps.Clone(cfg.Aliases)
-	return &Exporter{cfg}, nil
+	return &Exporter{sender}, nil
 }
 
 // Export sends one terminal run. Use an independent deadline for a canceled run.
 func (e *Exporter) Export(ctx context.Context, r trace.Run) (Result, error) {
-	req, out, err := convert(e.cfg, r)
+	req, out, err := e.sender.Prepare(r)
 	if err != nil {
 		return out, err
 	}
-	if proto.Size(req) > 4<<20 {
-		return out, ErrSize
-	}
-	data, err := proto.Marshal(req)
-	if err != nil {
-		return out, ErrInput
-	}
-	body, state, err := post(ctx, e.cfg.Client, e.cfg.Endpoint, "application/x-protobuf", nil, data)
-	out.State = state
-	if err != nil {
-		return out, err
-	}
-	var resp collector.ExportTraceServiceResponse
-	if proto.Unmarshal(body, &resp) != nil || len(resp.ProtoReflect().GetUnknown()) != 0 {
-		out.State = Unknown
-		return out, ErrResponse
-	}
-	if p := resp.PartialSuccess; p != nil {
-		switch {
-		case p.RejectedSpans < 0 || p.RejectedSpans > int64(out.Spans):
-			out.State = Unknown
-			return out, ErrResponse
-		case p.RejectedSpans > 0:
-			out.State = Partial
-			if p.RejectedSpans == int64(out.Spans) {
-				out.State = Rejected
-			}
-			out.RejectedSpans = p.RejectedSpans
-			return out, ErrPartial
-		case p.ErrorMessage != "":
-			out.State = Warning
-		}
-	}
-	return out, nil
-}
-
-func post(ctx context.Context, client *http.Client, endpoint, typ string, headers http.Header, data []byte) ([]byte, State, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, NotAttempted, err
-	}
-	if client == nil {
-		client = http.DefaultClient
-	}
-	c := *client
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	c.Jar = nil
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
-	if err != nil {
-		return nil, NotAttempted, ErrConfig
-	}
-	req.GetBody = nil
-	if headers != nil {
-		req.Header = headers.Clone()
-	}
-	req.Header.Set("Content-Type", typ)
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, Unknown, transportError(ctx, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		state := Rejected
-		if resp.StatusCode >= 500 || resp.StatusCode < 300 || resp.StatusCode == 408 {
-			state = Unknown
-		}
-		return nil, state, HTTPError(resp.StatusCode)
-	}
-	const limit = 1 << 20
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, Unknown, transportError(ctx, err)
-	}
-	if len(b) > limit {
-		return nil, Unknown, ErrSize
-	}
-	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || media != typ {
-		return nil, Unknown, ErrResponse
-	}
-	return b, Accepted, nil
-}
-
-func transportError(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return context.DeadlineExceeded
-	}
-	if errors.Is(err, context.Canceled) {
-		return context.Canceled
-	}
-	return ErrTransport
+	return e.sender.Send(ctx, req, out, nil, nil)
 }

@@ -1,5 +1,5 @@
-// Package otel exports completed Reins records over OTLP/HTTP without installing a provider.
-package otel
+// Package otlp shares conversion and transport between exporters.
+package otlp
 
 import (
 	"crypto/sha256"
@@ -16,7 +16,7 @@ import (
 )
 
 // Stable IDs use length-prefixed UTF-8 fields. Indices are one-based in record order.
-func digest(size int, fields ...string) []byte {
+func Digest(size int, fields ...string) []byte {
 	h := sha256.New()
 	h.Write([]byte("reins/otlp/v1"))
 	for _, field := range fields {
@@ -37,18 +37,18 @@ func allZero(id []byte) bool {
 	return true
 }
 
-func traceID(id string) []byte {
+func TraceID(id string) []byte {
 	if len(id) == 32 {
 		if b, err := hex.DecodeString(id); err == nil && !allZero(b) {
 			return b
 		}
 	}
-	return digest(16, "run", id)
+	return Digest(16, "run", id)
 }
 
 type attr = common.KeyValue
 
-func str(k, v string) *attr {
+func String(k, v string) *attr {
 	return &attr{Key: k, Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: v}}}
 }
 func num(k string, n int64) *attr {
@@ -91,9 +91,9 @@ func (t *tree) label(key, value string) []*attr {
 	if alias := t.aliases[value]; alias != "" {
 		value = alias
 	} else {
-		value = hex.EncodeToString(digest(8, key, value))
+		value = hex.EncodeToString(Digest(8, key, value))
 	}
-	return []*attr{str(key, value)}
+	return []*attr{String(key, value)}
 }
 
 func (t *tree) enum(key, value string, allowed ...string) []*attr {
@@ -102,11 +102,11 @@ func (t *tree) enum(key, value string, allowed ...string) []*attr {
 	}
 	for _, a := range allowed {
 		if value == a {
-			return []*attr{str(key, a)}
+			return []*attr{String(key, a)}
 		}
 	}
 	t.warn("unknown " + key)
-	return []*attr{str(key, "other")}
+	return []*attr{String(key, "other")}
 }
 
 func validTime(v time.Time) bool {
@@ -158,7 +158,7 @@ func (t *tree) add(parent *ot.Span, kind, path string, r trace.Record, at time.T
 		}
 		return nil
 	}
-	id := digest(8, hex.EncodeToString(t.id), kind, path)
+	id := Digest(8, hex.EncodeToString(t.id), kind, path)
 	if t.ids[string(id)] {
 		t.invalid = true
 	}
@@ -250,10 +250,10 @@ func convert(cfg Config, r trace.Run) (*collector.ExportTraceServiceRequest, Res
 	if r.Version != 1 || strings.TrimSpace(r.ID) == "" || r.Status == "" || terminal[r.StopReason] != r.Status || r.StartedAt.IsZero() || r.EndedAt.IsZero() {
 		return nil, Result{}, ErrInput
 	}
-	t := tree{id: traceID(r.ID), records: map[string]bool{}, ids: map[string]bool{}, aliases: cfg.Aliases}
+	t := tree{id: TraceID(r.ID), records: map[string]bool{}, ids: map[string]bool{}, aliases: cfg.Aliases}
 	t.validate(r.Record, trace.Record{}, "")
 	sum := r.Summary()
-	root := t.add(nil, "run", "", r.Record, time.Time{}, str("reins.stop_reason", string(r.StopReason)), num("reins.steps", int64(sum.Steps)), num("reins.model_calls", int64(sum.ModelCalls)), num("reins.attempts", int64(sum.Attempts)), num("reins.tools_started", int64(sum.ToolsStarted)), num("reins.tool_calls", int64(sum.ToolCalls)))
+	root := t.add(nil, "run", "", r.Record, time.Time{}, String("reins.stop_reason", string(r.StopReason)), num("reins.steps", int64(sum.Steps)), num("reins.model_calls", int64(sum.ModelCalls)), num("reins.attempts", int64(sum.Attempts)), num("reins.tools_started", int64(sum.ToolsStarted)), num("reins.tool_calls", int64(sum.ToolCalls)))
 	usage(root, sum.Usage, false)
 	seen := map[int]bool{}
 	for i, st := range r.Steps {
@@ -267,6 +267,6 @@ func convert(cfg Config, r trace.Run) (*collector.ExportTraceServiceRequest, Res
 		return nil, Result{}, ErrInput
 	}
 	scope := &ot.ScopeSpans{Scope: &common.InstrumentationScope{Name: "github.com/neobinary997/reins/integrations/otel"}, Spans: t.spans}
-	resourceSpans := &ot.ResourceSpans{Resource: &resource.Resource{Attributes: []*attr{str("service.name", cfg.ServiceName)}}, ScopeSpans: []*ot.ScopeSpans{scope}}
+	resourceSpans := &ot.ResourceSpans{Resource: &resource.Resource{Attributes: []*attr{String("service.name", cfg.ServiceName)}}, ScopeSpans: []*ot.ScopeSpans{scope}}
 	return &collector.ExportTraceServiceRequest{ResourceSpans: []*ot.ResourceSpans{resourceSpans}}, Result{TraceID: hex.EncodeToString(t.id), RootID: hex.EncodeToString(root.SpanId), Spans: len(t.spans), Diagnostics: t.diagnostics}, nil
 }

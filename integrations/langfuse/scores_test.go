@@ -17,6 +17,7 @@ import (
 	"github.com/neobinary997/reins/eval"
 	"github.com/neobinary997/reins/integrations/langfuse"
 	"github.com/neobinary997/reins/integrations/otel"
+	"github.com/neobinary997/reins/trace"
 )
 
 type wireScore struct {
@@ -112,6 +113,45 @@ func TestScores(t *testing.T) {
 		t.Fatal("alias conflict")
 	}
 }
+
+func TestReportTraceBinding(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*trace.Run)
+		valid  bool
+	}{
+		{"original", func(*trace.Run) {}, true},
+		{"legacy", func(r *trace.Run) {
+			r.Steps[0].RunID = ""
+			r.Steps[0].ModelCall.Attempts[0].ModelCallID = ""
+		}, true},
+		{"version", func(r *trace.Run) { r.Version = 2 }, false},
+		{"step", func(r *trace.Run) { r.Steps[0].RunID = "foreign" }, false},
+		{"attempt", func(r *trace.Run) { r.Steps[0].ModelCall.Attempts[0].ModelCallID = "foreign" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			c := batchClient(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				readScore(t, r)
+				accepted(w)
+			})
+			b := batchFixture(t)
+			s := b.Samples[0]
+			r := &s.Input.Trace
+			tc.change(r)
+			_, err := c.ExportReport(t.Context(), *s.Report, langfuse.ReportOptions{Version: b.SuiteRevision, Run: r, Case: &b.Cases[0]})
+			if tc.valid {
+				if err != nil || calls.Load() != 2 {
+					t.Fatal(err, calls.Load())
+				}
+			} else if !errors.Is(err, otel.ErrInput) || calls.Load() != 0 {
+				t.Fatal(err, calls.Load())
+			}
+		})
+	}
+}
+
 func TestPartialScores(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

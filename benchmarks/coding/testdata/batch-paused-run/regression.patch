@@ -1,0 +1,7 @@
+diff --git a/batch/sample.go b/batch/sample.go
+--- a/batch/sample.go
++++ b/batch/sample.go
+@@ -117,0 +118,3 @@
++	if run.Status == trace.Paused {
++		return s.invalid(stage, fmt.Errorf("%w: paused run", eval.ErrInvalidInput))
++	}

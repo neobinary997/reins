@@ -1,0 +1,9 @@
+{
+  "fix": "80d6e2a1c0a6a161a88819f1b764284daba13da8",
+  "package": "batch",
+  "paths": [":(glob)*.go", "internal", "model", "trace", "eval", "providers", "batch"],
+  "referenceFiles": ["sample.go", "batch.go"],
+  "publicTest": "TestBatchLifecycleErrors",
+  "acceptanceTest": "TestBenchmarkPausedRun",
+  "failure": "paused run accepted"
+}

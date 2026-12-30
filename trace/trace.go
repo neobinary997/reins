@@ -22,6 +22,7 @@ type StopReason string
 
 const (
 	Completed        StopReason = "completed"
+	PreparationError StopReason = "preparation_error"
 	ModelError       StopReason = "model_error"
 	InvalidResponse  StopReason = "invalid_response"
 	ContextCanceled  StopReason = "context_canceled"

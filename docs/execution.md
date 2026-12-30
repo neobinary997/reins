@@ -117,7 +117,8 @@ fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
 | --- | --- | --- |
 | `trace.Completed` | `nil` | 模型给出最终答复，任务是否达标由应用判断 |
 | `trace.StepLimit` | `nil` | 最后一步已处理完工具请求，尚未取得最终答复 |
-| `trace.ContextCanceled` | 包含上下文错误 | 运行被取消或超过截止时间，可能已收到完整答复 |
+| `trace.ContextCanceled` | 运行时包含上下文错误，明确终止暂停成功时为 `nil` | 运行被取消或超过截止时间，可能已收到完整答复 |
+| `trace.PreparationError` | 准备回调错误或 `reins.ErrInvalidHistory` | 消息准备失败，保留此前的步骤和完整会话 |
 | `trace.ModelError` | 模型返回的错误 | `Generate` 调用失败 |
 | `trace.InvalidResponse` | `reins.ErrInvalidResponse` | 模型返回的回复未通过整批校验 |
 | `trace.CheckError` | 包含检查函数的错误 | `CheckTool` 出错，本次和后续工具都未启动 |
@@ -159,9 +160,13 @@ fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
 
 ## 模型输入的采集边界
 
-每一步，Loop 将运行前的历史和本次运行新增的消息按顺序合并，连同 `System` 和已注册的工具定义交给 `Model.Generate`。当前没有按 Step 自定义上下文构建逻辑的选项。直接调用时可以在运行前选择传入的 `History`，保留完整的工具请求与结果配对。
+每一步，Loop 将运行前的历史和本次运行新增的消息按顺序合并，连同 `System` 和已注册的工具定义交给 `Model.Generate`。直接调用时可以在运行前选择传入的 `History`，保留完整的工具请求与结果配对。
 
-开启 `ModelInput` 采集后，`ModelCall.Input` 对应 Loop 交给 `Generate` 的请求快照。包装层或适配器对请求副本的修改不会写回历史或这份快照。例如，包装层只向下游转发最后一条消息时，采集内容仍可能包含全部历史。若需验证压缩后的指令或具体 HTTP 请求，由应用在转发处按需采集、脱敏，并按 Run ID 和记录 ID [关联外部证据](evaluation.md#准备输入)。
+给 `RunOptions.PrepareMessages` 提供函数，可在每次新决策前从完整请求副本选择消息、缩短长输出或手工摘要。只使用返回的消息，SDK 复制并校验工具配对，系统指令和工具定义仍用原值。准备失败或取消时不启动该步。暂停后需重新提供原策略，用 `Revision` 绑定实现版本。未交付插话在准备成功后、调用模型时追加一次，估算窗口时要预留空间。历史、检查点仍保存完整消息，应用负责来源校验和访问控制。
+
+[窗口对照](../context_window_test.go)按请求 JSON 字节估算，丢掉旧读取会丢失改写前的示例，手工保留关键行可以找回。字节数、服务端上报的 Token 和未知用量分别记录。若应用另调模型摘要，需另行记录并合计该次用量。默认不压缩，也不据此推断实际节省。
+
+开启 `ModelInput` 采集后，`ModelCall.Input` 对应准备完成并追加插话后交给 `Generate` 的请求快照。包装层或适配器对请求副本的修改不会写回历史或这份快照。例如，包装层只向下游转发最后一条消息时，采集内容仍可能包含全部历史。若需验证压缩后的指令或具体 HTTP 请求，由应用在转发处按需采集、脱敏，并按 Run ID 和记录 ID [关联外部证据](evaluation.md#准备输入)。
 
 ## 对照事件和记录
 

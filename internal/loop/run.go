@@ -41,6 +41,7 @@ type Execution struct {
 	PauseAfterStep  bool
 	ToolParallelism int
 	ParallelTools   []string
+	PrepareMessages func(context.Context, model.Request) ([]model.Message, error)
 	TakeSteering    func(context.Context) []model.Message
 	ToolContext     func(context.Context, string, model.ToolCall) (context.Context, func())
 
@@ -115,13 +116,20 @@ func (x *Execution) advance(ctx context.Context, pending *trace.Step, approve bo
 			if err := ctx.Err(); err != nil {
 				return x.finish(ctx, trace.ContextCanceled, err)
 			}
+			req, errPrepare := x.prepareRequest(ctx)
+			if ctx.Err() != nil {
+				return x.finish(ctx, trace.ContextCanceled, cancellationError(ctx, errPrepare))
+			}
+			if errPrepare != nil {
+				return x.finish(ctx, trace.PreparationError, errPrepare)
+			}
 			number := len(x.Trace.Steps) + 1
 			step = trace.Step{
 				Record: trace.Record{ID: fmt.Sprintf("%s/%d", x.Trace.ID, number), StartedAt: time.Now(), Status: trace.Running},
 				RunID:  x.Trace.ID, Number: number,
 			}
 			x.emit(ctx, trace.StepStarted, step.ID, step.Record, "", "")
-			reason, err = x.decide(ctx, &step)
+			reason, err = x.decide(ctx, &step, req)
 		}
 		if reason == trace.AwaitingApproval {
 			return nil
@@ -148,12 +156,24 @@ func (x *Execution) advance(ctx context.Context, pending *trace.Step, approve bo
 	return x.finish(ctx, trace.StepLimit, nil)
 }
 
-func (x *Execution) decide(ctx context.Context, step *trace.Step) (trace.StopReason, error) {
+func (x *Execution) prepareRequest(ctx context.Context) (model.Request, error) {
 	messages := x.Messages
 	if len(x.History) > 0 {
 		messages = append(x.History, x.Messages...)
 	}
 	req := model.Request{Messages: messages, Tools: x.Definitions, System: x.System}
+	if x.PrepareMessages == nil {
+		return req, nil
+	}
+	prepared, err := x.PrepareMessages(ctx, model.Request{Messages: CloneMessages(messages), Tools: cloneDefinitions(x.Definitions), System: x.System})
+	if err != nil {
+		return model.Request{}, err
+	}
+	req.Messages = CloneMessages(prepared)
+	return req, ValidateHistory(req.Messages)
+}
+
+func (x *Execution) decide(ctx context.Context, step *trace.Step, req model.Request) (trace.StopReason, error) {
 	reply, reason, err := x.generate(ctx, req, step)
 	if err != nil {
 		return reason, err

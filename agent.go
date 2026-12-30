@@ -95,6 +95,10 @@ const defaultMaxSteps = 20
 
 // RunOptions configures one invocation without changing the agent.
 type RunOptions struct {
+	// PrepareMessages optionally transforms a private request snapshot before
+	// each decision. Return paired messages. Pending steering is appended
+	// after preparation. The complete conversation remains in history.
+	PrepareMessages func(context.Context, Request) ([]Message, error)
 	// Steering supplies additional user messages between tool batches and
 	// model decisions. Pending messages stay with the caller across pauses.
 	Steering *Steering
@@ -190,6 +194,7 @@ func (a *Agent) drive(ctx context.Context, x *loop.Execution, opts RunOptions, s
 	x.Model, x.Definitions, x.Tools = a.model, a.definitions, a.tools
 	x.CheckTool, x.Observe, x.Capture = opts.CheckTool, opts.Observe, opts.Capture
 	x.PauseAfterStep = opts.PauseAfterStep
+	x.PrepareMessages = opts.PrepareMessages
 	if opts.Steering != nil {
 		x.TakeSteering = opts.Steering.take
 	}

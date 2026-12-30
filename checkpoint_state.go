@@ -20,6 +20,7 @@ type checkpoint struct {
 	Version    int
 	Definition string
 	Checked    bool
+	Prepared   bool `json:",omitempty"`
 	MaxSteps   int
 	System     string
 	Trace      trace.Run
@@ -117,7 +118,7 @@ func (a *Agent) save(ctx context.Context, x *loop.Execution, opts RunOptions, se
 		}
 	}
 	state := checkpoint{
-		Version: 1, Definition: a.definitionID(opts.Revision), Checked: x.CheckTool != nil,
+		Version: 1, Definition: a.definitionID(opts.Revision), Checked: x.CheckTool != nil, Prepared: x.PrepareMessages != nil,
 		MaxSteps: x.MaxSteps, System: x.System, Trace: x.Trace,
 		History: storeMessages(x.History), Messages: storeMessages(x.Messages),
 	}
@@ -268,7 +269,7 @@ func (a *Agent) resume(ctx context.Context, id string, decision Decision, opts R
 	}
 	c := run.state
 	if opts.ToolParallelism < 0 || (session != nil) != (c.Turns != nil) || c.Definition != a.definitionID(opts.Revision) ||
-		(c.Checked && opts.CheckTool == nil) || len(opts.History) > 0 ||
+		(c.Checked && opts.CheckTool == nil) || (c.Prepared && opts.PrepareMessages == nil) || len(opts.History) > 0 ||
 		(opts.System != "" && opts.System != c.System) || (opts.MaxSteps != 0 && opts.MaxSteps != c.MaxSteps) ||
 		(opts.Metadata != nil && !maps.Equal(opts.Metadata, c.Trace.Metadata)) {
 		return Result{}, fmt.Errorf("%w: incompatible agent or run options", ErrInvalidCheckpoint)

@@ -35,6 +35,91 @@ func hasStageError(s batch.SampleResult, stage batch.Stage, cause error) bool {
 	return false
 }
 
+func TestBatchRejectsPausedRun(t *testing.T) {
+	runErr := errors.New("handoff failed")
+	for _, tc := range []struct {
+		name   string
+		status trace.Status
+		reason trace.StopReason
+		err    error
+	}{
+		{"approval", trace.Paused, trace.AwaitingApproval, nil},
+		{"step boundary", trace.Paused, trace.StepPaused, nil},
+		{"status only", trace.Paused, "", nil},
+		{"approval reason only", "", trace.AwaitingApproval, nil},
+		{"step reason only", "", trace.StepPaused, nil},
+		{"with run error", trace.Paused, trace.AwaitingApproval, runErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tokens := int64(3)
+			step := trace.Step{
+				Record: trace.Record{Status: trace.Succeeded}, Number: 1,
+				ModelCall: trace.ModelCall{FinishReason: "tool_calls", Attempts: []trace.Attempt{{InputTokens: &tokens}}},
+				ToolCalls: []trace.ToolCall{{Record: trace.Record{Status: trace.Succeeded}}},
+			}
+			if tc.reason == trace.AwaitingApproval {
+				step.Status, step.ToolCalls[0].Status = trace.Paused, trace.Pending
+			}
+			run := trace.Run{
+				Version: 1, Record: trace.Record{ID: "paused", Status: tc.status},
+				StopReason: tc.reason, Steps: []trace.Step{step},
+			}
+			// The snapshot passes this budget, but the next model call could exceed it.
+			budget := eval.InputTokenLimit(4)
+			var order []string
+			check := eval.Check{Name: budget.Name, Evaluate: func(ctx context.Context, input eval.Input) (eval.Verdict, error) {
+				order = append(order, "evaluate")
+				return budget.Evaluate(ctx, input)
+			}}
+			opts := batch.Options{ID: "b", Variant: "v"}
+			r, err := batch.Run(ctx, lifecycleSuite(check), opts, func(_ context.Context, sample batch.Sample) (batch.Environment, error) {
+				order = append(order, "prepare")
+				if sample.Task.ID == "next" {
+					return batch.Environment{Run: func(context.Context) (trace.Run, error) {
+						return lifecycleTrace("next"), nil
+					}}, nil
+				}
+				return batch.Environment{
+					Run: func(context.Context) (trace.Run, error) {
+						order = append(order, "run")
+						return run, tc.err
+					},
+					Collect: func(context.Context, string) ([]eval.Evidence, error) {
+						order = append(order, "collect")
+						return nil, nil
+					},
+					Close: func(context.Context) error {
+						order = append(order, "close")
+						tokens = 99
+						return nil
+					},
+				}, nil
+			})
+			if !errors.Is(err, eval.ErrInvalidInput) || !slices.Equal(order, []string{"prepare", "run", "close"}) {
+				t.Fatalf("order=%v samples=%+v err=%v", order, r.Samples, err)
+			}
+			s := r.Samples[0]
+			if s.Status != batch.Errored || s.Outcome != eval.CaseUnknown || s.Report != nil ||
+				s.RunID != run.ID || s.StopReason != tc.reason || s.Input == nil || s.Input.Trace.Status != tc.status ||
+				!hasStageError(s, batch.StageRun, eval.ErrInvalidInput) || tc.err != nil && !hasStageError(s, batch.StageRun, tc.err) ||
+				r.Samples[1].Status != batch.NotStarted {
+				t.Fatalf("unexpected samples: %+v", r.Samples)
+			}
+			report, err := eval.Evaluate(ctx, *s.Input, budget)
+			if err != nil || report.Summary.Usage.InputTokens != 3 || len(report.Results) != 1 || report.Results[0].Status != eval.Pass {
+				t.Fatalf("independent snapshot evaluation: %+v, %v", report, err)
+			}
+			_, experimentErr := r.Experiment(1)
+			_, archiveErr := r.Archive()
+			_, summaryErr := r.Summary()
+			if !errors.Is(experimentErr, eval.ErrInvalidInput) || !errors.Is(archiveErr, eval.ErrInvalidInput) || !errors.Is(summaryErr, eval.ErrInvalidInput) {
+				t.Fatalf("invalid batch exported: experiment=%v archive=%v summary=%v", experimentErr, archiveErr, summaryErr)
+			}
+		})
+	}
+}
+
 func TestBatchLifecycleErrors(t *testing.T) {
 	failure := errors.New("sample failed")
 	for _, tc := range []struct {

@@ -115,6 +115,11 @@ func (s *SampleResult) execute(parent context.Context, opts Options, c Case, pre
 	if !sched.reserve(run.ID) {
 		return s.invalid(stage, fmt.Errorf("%w: duplicate run ID", eval.ErrInvalidInput))
 	}
+	// A snapshot can be evaluated offline, but the batch needs the final
+	// trace before collecting evidence and releasing the environment.
+	if run.Status == trace.Paused || run.StopReason == trace.AwaitingApproval || run.StopReason == trace.StepPaused {
+		return s.invalid(stage, fmt.Errorf("%w: Environment.Run must resume a paused run before returning", eval.ErrInvalidInput))
+	}
 
 	if runErr == nil && env.Collect != nil && ctx.Err() == nil {
 		stage = StageCollect

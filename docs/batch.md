@@ -98,7 +98,7 @@ func Run(ctx context.Context, suite Suite, opts Options, prepare Prepare) (Resul
 | 阶段 | SDK 调用约定 | CSV 应用的职责 |
 | --- | --- | --- |
 | `Prepare` | 每个启动的样本调用一次，取得本次独占的可变环境 | 从同一份[初始项目](../examples/coding/project.go)创建临时副本，把工具绑定到该目录。需要 Docker 时先预检 |
-| `Run` | 必需，至多调用一次。接收一份 Trace，连同可能的错误一起保留 | 调用 `agent.RunWith(ctx, sample.Task.Input, opts)`，返回 `result.Trace, err`。沿用应用的取消和工具策略 |
+| `Run` | 必需，至多调用一次。接收已结束运行的 Trace，连同可能的错误一起保留 | 调用 `agent.RunWith(ctx, sample.Task.Input, opts)`。若暂停，先由应用恢复，结束后返回 `result.Trace, err` |
 | `Collect` | 可选，Run 无 Go 错误且上下文仍有效时调用一次。证据必须属于本次 Run | 此时才安装兼容性测试，执行独立验收，保留测试报告和必要产物 |
 | `eval.Evaluate` | 从冻结的任务、Trace 和证据构造 `eval.Input`，调用用例声明的检查 | 用报告判定测试结果，区分测试失败、证据不足和检查器错误 |
 | `Close` | 可选，准备函数交回的清理函数恰好调用一次。等它返回后才释放该名额 | 删除项目副本，回滚测试事务或释放租用的资源 |
@@ -118,7 +118,18 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 }
 ```
 
-**启用检查点时，先处理 `result.Pause`。** [批量执行器](../batch/sample.go)只接收 Trace 和错误。直接返回暂停中的 Trace 和 `nil` 会让样本继续采集、[评测当前快照](evaluation.md#准备输入)并清理环境，样本状态可能已是 `completed`。若要评测整次运行，在 `Environment.Run` 内完成[恢复](checkpoints.md#查看和恢复)后再返回，等待时间计入样本超时。需要跨进程等待人工审批时，可由应用单独管理运行和环境，结束后再离线评测。
+### 暂停与批量执行
+
+**启用检查点时，在 `Environment.Run` 内处理每次暂停。** 每次调用或[恢复](checkpoints.md#查看和恢复)后都要检查 `result.Pause`，直到运行结束再交回 Trace。等待时间计入样本超时，也会占用并发名额。需要跨进程等待人工审批时，可由应用单独管理运行和环境，结束后再[离线评测](evaluation.md#准备输入)。
+
+若 Run 的 `Status` 为 `trace.Paused`，或 `StopReason` 为 `trace.AwaitingApproval` 或 `trace.StepPaused`，[批量执行器](../batch/sample.go)会拒绝这份快照，即使回调同时返回了错误。批次返回的错误和样本的 `StageRun` 错误都可用 `errors.Is(err, eval.ErrInvalidInput)` 判断。执行器不会代为审批、领取检查点或恢复运行。
+
+- 该样本保留 Run ID、停止原因和 `Input.Trace`，跳过 `Collect` 和评测，`Report` 为空，`Outcome` 为 `unknown`。样本状态为 `error`，若同时取消或超时则保留相应状态。已提供的 `Close` 仍执行一次，应用应在清理前另存需要保留的资源。
+- 停止分配新样本，已在途的样本继续执行和清理。已有结论保留在 `Samples` 中，整批无法导出实验、归档、汇总或参与比较。见[串行测试](../batch/lifecycle_test.go)和[并发测试](../batch/parallel_test.go)。
+
+旧版可能已经为暂停样本生成报告。读取旧归档时，`Restore` 沿用已保存的报告，不会重新执行上述检查。比较前请核对 `Samples[].StopReason`，若发现暂停原因，应取得终态 Trace 重新评测。
+
+### 隔离验收
 
 [双用例验收](../examples/coding/README.md#批量评测与跨轮隔离)每轮从原始副本修复 CSV，再执行只读查询。共享目录的对照组会在后续轮次检测到上次写入的标记和隐藏测试。工具因沙箱故障需要中止运行时，可在 `Run` 中派生子上下文，只中止本次执行。独立测试放在 `Collect`，评测由 SDK 调用一次。
 
@@ -129,12 +140,12 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 | 发生的情况 | 已有事实和后续行为 |
 | --- | --- |
 | 准备失败 | 跳过 Run。若同时返回了 `Close`，仍执行清理。尚未交还的资源由准备函数自行释放。其他样本继续 |
-| Run 出错或耗尽步数 | Go 错误与 Trace 分开保留。出错时跳过外部验收，若已有有效 Trace 且上下文可用，仍做离线检查。未启动时返回 `trace.Run{}` 和错误，不生成报告。步数耗尽沿用[受控停止](execution.md#读取运行结果)，可正常收集证据。应用可把正常结束列为必选检查 |
+| Run 出错或耗尽步数 | Go 错误与 Trace 分开保留。出错时跳过外部验收，若已有有效的终态 Trace 且上下文可用，仍做离线检查。未启动时返回 `trace.Run{}` 和错误，不生成报告。步数耗尽沿用[受控停止](execution.md#读取运行结果)，可正常收集证据。应用可把正常结束列为必选检查 |
 | 验收失败或采集出错 | 测试断言失败应交回有效报告。采集过程出错则记录错误，保留已确认的证据，继续不依赖缺失证据的检查。`Report.Errors` 单独展示 |
 | 单个样本超时 | 停止启动该样本的后续工作，等待已启动调用协作退出，保留部分 Trace 或报告。超时本身不阻止后续调度，清理失败仍会停止调度 |
 | 父上下文取消 | 停止分配，在每个阶段调用前再次检查。未开始的样本保留计划，标记 `not_started`。等待已启动的工作退出和清理，返回部分结果及可用 `errors.Is` 判断的上下文错误 |
 | 清理失败 | 停止准备新样本，返回部分结果及清理错误。已有的任务判定和报告仍然有效 |
-| 契约错误 | 准备成功却未提供 `Run`、执行成功却没有有效 Trace、重复 Run ID 或证据归属冲突都属于无效输入。停止分配，保留排查信息，拒绝把有冲突的批次导出为有效实验 |
+| 契约错误 | 准备成功却未提供 `Run`、执行成功却没有有效 Trace、[返回暂停快照](#暂停与批量执行)、重复 Run ID 或证据归属冲突都属于无效输入。停止分配，保留排查信息，拒绝把有冲突的批次导出为有效实验 |
 
 清理用 `context.WithoutCancel` 保留上下文值并另设有限的清理期限。超时信号要求回调协作退出，SDK 会等回调返回再清理。环境回调发生同步 panic 时记录阶段和 `batch.ErrCallbackPanic`，省略 panic 内容，停止新调度，执行已交回且尚未调用的清理函数。清理本身失败或 panic 不重试。检查函数的 panic 继续由 `eval.Evaluate` 隔离。
 

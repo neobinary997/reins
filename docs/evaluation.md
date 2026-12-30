@@ -31,7 +31,7 @@ input_token_limit pass
 | `Case` | 可选的用例 ID、输入和自定义条件。原始用例输入本身无法证明某条指令实际发给过模型 |
 | `Evidence` | 应用提供的外部证据列表，例如已读取的测试报告。每项带有匹配的 `RunID`、名称和 `trace.Content` |
 
-**评测整次运行前，先确认运行已经结束。** `Evaluate` 也接受 [`trace.Paused` 的快照](checkpoints.md#事件与-trace)。此时 `InputComplete` 只说明截至暂停时的输入用量完整。例如预算为 4 个 Token，暂停时已用 3 个，`InputTokenLimit(4)` 会通过。恢复后再用 3 个，对同一 Run 的终态 Trace 重评就会失败。保存报告时按 Run ID 更新，避免把暂停和恢复算成两次运行。
+**评测整次运行前，先确认运行已经结束。** 单独调用 `Evaluate` 可以检查 [`trace.Paused` 的快照](checkpoints.md#事件与-trace)，[批量执行](batch.md#暂停与批量执行)会拒绝暂停快照。暂停时 `InputComplete` 只说明截至当时的输入用量完整。例如预算为 4 个 Token，暂停时已用 3 个，`InputTokenLimit(4)` 会通过。恢复后再用 3 个，对同一 Run 的终态 Trace 重评就会失败。保存报告时按 Run ID 更新，避免把暂停和恢复算成两次运行。
 
 证据的 `RecordID` 留空表示整次运行，也可指定唯一的 Step、ModelCall、Attempt 或 ToolCall 记录 ID。不要用模型提供的 `CallID` 代替记录 ID。证据名称在同一范围内必须唯一。若 Trace 只有 Artifact 引用，由应用读取并核对内容后传入。检查可用 `input.EvidenceText(name, recordID)` 获取该范围内的完整内嵌文本。
 

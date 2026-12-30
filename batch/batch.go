@@ -61,10 +61,12 @@ type Sample struct {
 // Shared callbacks and checks must be concurrency-safe when Parallelism > 1.
 type Prepare func(context.Context, Sample) (Environment, error)
 
-// Environment owns one sample's mutable state. Run must return the trace of
-// the run it started, including on error. Return a zero trace.Run and an error
-// if no run started. Collect optionally obtains independent evidence after Run
-// returns without an error. A non-nil Close runs once before releasing the slot.
+// Environment owns one sample's mutable state. Run must return the final trace
+// of the run it started, including on error. Return a zero trace.Run and an
+// error if no run started. A paused trace stops scheduling with eval.ErrInvalidInput
+// and skips collection and evaluation. Handle any resumes inside Run.
+// Collect optionally obtains independent evidence after a valid, error-free Run.
+// A non-nil Close runs once before releasing the slot, even on invalid input.
 type Environment struct {
 	Run     func(context.Context) (trace.Run, error)
 	Collect func(ctx context.Context, runID string) ([]eval.Evidence, error)

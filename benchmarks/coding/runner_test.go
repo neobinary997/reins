@@ -33,6 +33,9 @@ case "$*" in
         test -f "$src/eval/hidden_test.go"
         if [ "$body" = unavailable ]; then exit 125; fi
         if [ "$body" = regression ]; then status=fail; fi
+        if [ -f "$PROBE_DIR/expected.go" ]; then
+            cmp -s "$src/eval/check.go" "$PROBE_DIR/expected.go" || status=fail
+        fi
         name=TestHidden ;;
     *)
         test ! -e "$src/eval/hidden_test.go"

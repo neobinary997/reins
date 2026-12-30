@@ -63,7 +63,7 @@ func TestFinishCLIConfig(t *testing.T) {
 }
 
 func TestFinishCLIPairedArchives(t *testing.T) {
-	systems := make(chan string, 2)
+	systems := make(chan string, 3)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Messages []struct{ Role, Content string }
@@ -101,11 +101,15 @@ func TestFinishCLIPairedArchives(t *testing.T) {
 	}
 	base := run("base", liveTestConfig)
 	candidate := run("candidate", `{"prompt":"coding-finish-v1",`+liveTestConfig[1:])
-	if len(systems) != 2 {
+	combined := run("combined", `{"prompt":"coding-finish-v1","readStrategy":"search-v1",`+liveTestConfig[1:])
+	if len(systems) != 3 {
 		t.Fatalf("received %d requests", len(systems))
 	}
 	if control, finish := <-systems, <-systems; control != codingPrompt || !strings.HasPrefix(finish, control+"\n\nYou have 8 decisions left") {
 		t.Fatalf("unexpected system prompts: control=%q finish=%q", control, finish)
+	}
+	if got := <-systems; !strings.HasPrefix(got, searchPrompt+"\n\nYou have 8 decisions left") {
+		t.Fatalf("missing search or finish guidance: %s", got)
 	}
 	t.Setenv("DASHSCOPE_API_KEY", "")
 	t.Setenv("DASHSCOPE_BASE_URL", "")
@@ -123,7 +127,10 @@ func TestFinishCLIPairedArchives(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &diff); err != nil || diff.Totals.BothPassed != 1 || diff.Rates.Pairs != 1 {
 		t.Fatalf("comparison: %s %v", out.String(), err)
 	}
-	for path, variant := range map[string]string{base: "bailian-fake-model-coding-v1", candidate: "bailian-fake-model-coding-finish-v1"} {
+	for path, variant := range map[string]string{
+		base: "bailian-fake-model-coding-v1", candidate: "bailian-fake-model-coding-finish-v1",
+		combined: "bailian-fake-model-coding-finish-v1-search-v1",
+	} {
 		result, err := loadExperiment(path)
 		if err != nil || result.Variant != variant {
 			t.Fatalf("variant=%q err=%v", result.Variant, err)

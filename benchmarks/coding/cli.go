@@ -143,7 +143,7 @@ func runExperiment(ctx context.Context, repo, config, path string, budget *token
 		if cfg.Parallelism != 1 {
 			return errors.New("-max-tokens requires parallelism 1")
 		}
-		if err := runner.useBailian(cfg.Model); err != nil {
+		if err := runner.useBailian(cfg); err != nil {
 			return err
 		}
 	}

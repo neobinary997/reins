@@ -1,0 +1,8 @@
+{
+  "model": "deepseek-v4.1-flash-1017",
+  "readStrategy": "search-v1",
+  "repeats": 1,
+  "parallelism": 1,
+  "maxSteps": 20,
+  "timeout": "5m"
+}

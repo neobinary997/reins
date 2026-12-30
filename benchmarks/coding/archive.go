@@ -18,13 +18,14 @@ import (
 // Make each experiment specify its entire budget. Neither CLI defaults nor
 // changes to the runner's defaults should change a saved configuration.
 type experimentConfig struct {
-	Scripted    string `json:"scripted,omitempty"`
-	Model       string `json:"model,omitempty"`
-	Prompt      string `json:"prompt,omitempty"`
-	Repeats     int    `json:"repeats"`
-	Parallelism int    `json:"parallelism"`
-	MaxSteps    int    `json:"maxSteps"`
-	Timeout     string `json:"timeout"`
+	Scripted     string `json:"scripted,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Prompt       string `json:"prompt,omitempty"`
+	ReadStrategy string `json:"readStrategy,omitempty"`
+	Repeats      int    `json:"repeats"`
+	Parallelism  int    `json:"parallelism"`
+	MaxSteps     int    `json:"maxSteps"`
+	Timeout      string `json:"timeout"`
 }
 
 // Reject duplicate settings too, especially for the execution budget.
@@ -32,15 +33,16 @@ func (c *experimentConfig) UnmarshalJSON(data []byte) error {
 	var cfg experimentConfig
 	fields := map[string]any{
 		"scripted": &cfg.Scripted, "model": &cfg.Model, "repeats": &cfg.Repeats, "parallelism": &cfg.Parallelism,
-		"maxSteps": &cfg.MaxSteps, "timeout": &cfg.Timeout, "prompt": &cfg.Prompt,
+		"maxSteps": &cfg.MaxSteps, "timeout": &cfg.Timeout, "prompt": &cfg.Prompt, "readStrategy": &cfg.ReadStrategy,
 	}
 	if arguments(data, fields) != nil {
 		return errors.New("invalid configuration fields")
 	}
-	if fields["prompt"] == nil && cfg.Prompt == "" {
-		return errors.New("prompt must be a non-empty version")
+	if fields["prompt"] == nil && cfg.Prompt == "" || fields["readStrategy"] == nil && cfg.ReadStrategy == "" {
+		return errors.New("expected a non-empty version for prompt or readStrategy")
 	}
 	delete(fields, "prompt")
+	delete(fields, "readStrategy")
 	if len(fields) != 1 || (fields["model"] == nil && fields["scripted"] == nil) {
 		return errors.New("invalid configuration: specify either scripted or model, plus repeats, parallelism, maxSteps and timeout exactly once")
 	}
@@ -54,8 +56,8 @@ func (c experimentConfig) options() (batch.Options, error) {
 	var variant string
 	switch {
 	case c.Model == "" && (c.Scripted == "reference" || c.Scripted == "regression"):
-		if c.Prompt != "" {
-			return batch.Options{}, errors.New("prompt requires a model configuration")
+		if c.Prompt != "" || c.ReadStrategy != "" {
+			return batch.Options{}, errors.New("prompt and readStrategy require a model configuration")
 		}
 		variant = "scripted-" + c.Scripted
 	case c.Scripted == "" && modelCode.MatchString(c.Model):
@@ -67,6 +69,12 @@ func (c experimentConfig) options() (batch.Options, error) {
 			return batch.Options{}, errors.New("unknown coding prompt version")
 		}
 		variant = "bailian-" + c.Model + "-" + prompt
+		if c.ReadStrategy != "" {
+			if c.ReadStrategy != searchVersion {
+				return batch.Options{}, errors.New("unknown read strategy")
+			}
+			variant += "-" + c.ReadStrategy
+		}
 	default:
 		return batch.Options{}, errors.New("expected scripted reference/regression or a valid model code")
 	}

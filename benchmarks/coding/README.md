@@ -68,13 +68,14 @@ go run ./cmd/codingbench summary "$base"
 
 ### 实验配置
 
-复制[参考修复](configs/reference.json)、[不完整修复](configs/regression.json)或[真实模型](configs/deepseek.json)的 JSON 文件即可调整实验。`scripted` 和 `model` 必须二选一，`prompt` 可选，其余四个字段均必填。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。
+复制[参考修复](configs/reference.json)、[不完整修复](configs/regression.json)或[真实模型](configs/deepseek.json)的 JSON 文件即可调整实验。`scripted` 和 `model` 必须二选一，`prompt` 和 `readStrategy` 可选，其余四个字段均必填。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。
 
 | 字段 | 示例 | 含义 |
 | --- | --- | --- |
 | `scripted` | `"reference"` | 预设答案，支持 `reference`、`regression`。对应批次的 `Variant` 带 `scripted-` 前缀 |
 | `model` | `"deepseek-v4.1-flash-1017"` | 百炼模型编码。`Variant` 记录百炼、模型编码和提示版本 |
 | `prompt` | `"coding-finish-v1"` | 仅用于 `model`。省略时沿用 `coding-v1`，也可显式指定该版本 |
+| `readStrategy` | `"search-v1"` | 仅用于 `model`。省略时沿用原读取建议，启用时在 `Variant` 后追加 `-search-v1` |
 | `repeats` | `1` | 整套任务的总轮数 |
 | `parallelism` | `2` | 同一轮最多并发的样本数 |
 | `maxSteps` | `20` | 单次 Agent 运行的步数上限 |
@@ -85,6 +86,12 @@ go run ./cmd/codingbench summary "$base"
 [对照配置](configs/deepseek.json)使用原始系统提示。[实验配置](configs/deepseek-finish.json)只增加 `"prompt": "coding-finish-v1"`。每次请求在系统提示副本中追加[剩余步数和公开验证状态](finish.go)，不写进对话历史。两组使用相同的步数、时限和整批预算时可以离线比较。
 
 只有修改后的当前版本通过整包公开测试，才建议模型直接总结。后续编辑或未通过的测试会撤销该建议，单测通过不能恢复它。最后一次决策会提醒模型调用工具后没有下一次回答机会，要求说明实际进度和未验证项。模型仍可继续调用工具，步数耗尽照常判失败。完成提示不缓存测试，也不替代最终复测。离线复现方法见[执行效率实验](efficiency.md#p032--让模型及时结束)。
+
+### 搜索与按行读取
+
+[搜索配置](configs/deepseek-search.json)只替换[系统提示](live.go)中有关读取的建议。遇到陌生代码时，先用 `search` 搜索具体符号，再根据匹配行向 `read_file` 提供 `start_line` 和 `end_line`。已有信息足够时复用结果，必要时再扩大范围。模型仍可直接读取文件，所有历史和工具结果保持完整。
+
+可将 `"readStrategy": "search-v1"` 加到[完成提示配置](configs/deepseek-finish.json)中。比较读取策略时，两侧保持相同的 `prompt`、模型、步数、时间和用量预算。搜索可能多一次请求，需同时查看输入、输出和修复结果，详见[离线对照](efficiency.md#p033--按观测结果减少输入)。
 
 ### 离线读取和比较
 

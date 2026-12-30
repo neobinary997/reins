@@ -12,12 +12,20 @@ import (
 
 func fixtureArchive(t *testing.T, extra tar.Header) []byte {
 	t.Helper()
+	return fixtureSource(t, extra, "eval/check.go")
+}
+
+func fixtureSource(t *testing.T, extra tar.Header, source string) []byte {
+	t.Helper()
 	var b bytes.Buffer
 	tw := tar.NewWriter(&b)
 	for _, name := range []string{"go.mod", "eval/check.go", "eval/check_test.go", "trace/run.go"} {
 		body := name
 		if name == "go.mod" {
 			body = "module github.com/neobinary997/reins\n"
+		}
+		if name == "eval/check.go" {
+			body = source
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: name, Size: int64(len(body))}); err != nil {
 			t.Fatal(err)

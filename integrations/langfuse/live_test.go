@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -199,5 +202,76 @@ func TestLiveScores(t *testing.T) {
 	}
 	if len(expected) != 10 {
 		t.Fatal("version collision")
+	}
+}
+
+// TestLiveCSVReadback only reads the experiments already created by examples/csv.
+func TestLiveCSVReadback(t *testing.T) {
+	dir := os.Getenv("REINS_CSV_DIR")
+	if dir == "" {
+		t.Skip("set REINS_CSV_DIR after running the CSV example")
+	}
+	_, ctx := live(t)
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil || len(files) != 2 {
+		t.Fatal("expected two run archives")
+	}
+	for _, file := range files {
+		t.Setenv("REINS_CSV_RUN", file)
+		r, report := csvRecord(t)
+		if !regexp.MustCompile("^[0-9a-f]{32}$").MatchString(r.ID) {
+			t.Fatal("invalid id")
+		}
+		rows := observations(t, ctx, r.ID, 18)
+		counts := map[string]int{}
+		var failed int
+		for _, o := range rows {
+			counts[o.Type]++
+			if o.TraceID != r.ID || o.Type != "AGENT" && (o.Input != nil || o.Output != nil) {
+				t.Fatal("unsafe observation")
+			}
+			if o.Level == "ERROR" && o.Name == "reins.attempt" {
+				failed++
+			}
+			if o.Type == "AGENT" && (!strings.HasPrefix(fmt.Sprint(o.Input), "case-") || !strings.HasPrefix(fmt.Sprint(o.Output), "redacted: stop=completed task=")) {
+				t.Fatal("unsafe summary")
+			}
+		}
+		if fmt.Sprint(counts) != "map[AGENT:1 GENERATION:4 SPAN:9 TOOL:4]" || failed != 1 {
+			t.Fatal(counts, failed)
+		}
+		expected := map[string]any{}
+		for _, v := range report.Results {
+			expected["reins.check."+v.Name] = string(v.Status)
+		}
+		expected["reins.task"] = expected["reins.check.TestCompatibility"] == "pass" && expected["reins.check.TestCSV"] == "pass"
+		for {
+			var page struct {
+				Data []struct {
+					ID, Name string
+					Value    any
+					Subject  struct{ ID, Kind string }
+				}
+			}
+			query(t, ctx, "v3/scores?fields=subject&traceId="+r.ID, &page)
+			ids := map[string]bool{}
+			got := map[string]any{}
+			for _, s := range page.Data {
+				if s.Subject.ID != r.ID || s.Subject.Kind != "trace" || ids[s.ID] {
+					t.Fatal("wrong subject or duplicate score")
+				}
+				ids[s.ID] = true
+				got[s.Name] = s.Value
+			}
+			if len(ids) == 5 && reflect.DeepEqual(got, expected) {
+				t.Log(r.ID, counts, "timeouts", failed, got)
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("last score count %d", len(ids))
+			case <-time.After(2 * time.Second):
+			}
+		}
 	}
 }

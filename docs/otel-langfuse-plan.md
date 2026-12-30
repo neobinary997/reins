@@ -25,7 +25,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 | M2 | Langfuse Trace 适配 | 本地实例可查完整执行过程，默认无正文 | 已通过 |
 | M3 | Langfuse Scores | 检查结果正确关联，可独立补传，不重复计分 | 已通过 |
 | M4 | Langfuse Experiments | 两组配置按相同用例对齐，多轮不覆盖 | 已通过 |
-| M5 | 示例、CI、文档与发布准备 | 从干净环境复现 CSV 回归，验证两个 Go 模块 | 未开始 |
+| M5 | 示例、CI、文档与发布准备 | 从干净环境复现 CSV 回归，验证两个 Go 模块 | CSV 演示已通过，正在核对 CI 和消费模块 |
 
 每阶段记录提交、工具与服务版本、复现命令、预期与实际、未覆盖项。标明证据来自单测、真实 Collector、真实 Langfuse API 还是 UI。不得把模拟响应写成真实平台验证。
 
@@ -166,7 +166,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ### 实施任务
 
-- [ ] 在子模块内增加可运行示例。复用现有 [CSV 输出](../examples/coding/README.md) 的两个实验索引及各自的 `<RunID>.json`，或者以同一组用例构造等价批次。CSV 索引只包含引用，须从对应文件取 `Input.Trace` 和 `Report`。仅解析必要字段，禁止直接发送整个归档。另用真实 `batch.Run` 的预设模型覆盖多轮入口。
+- [x] 在子模块内增加可运行示例。复用现有 [CSV 输出](../examples/coding/README.md) 的两个实验索引及各自的 `<RunID>.json`，或者以同一组用例构造等价批次。CSV 索引只包含引用，须从对应文件取 `Input.Trace` 和 `Report`。仅解析必要字段，禁止直接发送整个归档。另用真实 `batch.Run` 的预设模型覆盖多轮入口。
 - [ ] 交付 `docs/integrations/opentelemetry.md` 和 `docs/integrations/langfuse.md`。写明安装路径、支持的 Go 和服务版本、最小调用、合成数据、环境变量、脱敏默认值、关闭方式、已知限制、排错与清理命令。记录可复现的 Collector 配置和本地 Langfuse 启动方式。
 - [ ] 在 [CI](../.github/workflows/offline.yml) 保持根模块离线检查，单独运行子模块检查。子模块允许在准备步骤下载固定依赖，测试阶段不依赖外网或服务凭证。真实服务联调显式启用，设置有限的就绪和查询等待时间，超时记录最后可见状态。
 - [ ] 更新 [设计文档](design.md#包与目录) 的单模块描述、README、CHANGELOG 和版本说明。仅在实测通过后写入支持矩阵。确认子模块版本与根版本的依赖顺序、模块路径和 `integrations/v0.2.0` 标签方案。发布前在仓库外用干净消费模块验证解析和编译，区分源码验证与已发布版本安装验证。

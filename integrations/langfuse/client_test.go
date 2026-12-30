@@ -163,3 +163,22 @@ func TestSameTree(t *testing.T) {
 		t.Error("platform changed OTLP facts")
 	}
 }
+
+func TestEndpointPorts(t *testing.T) {
+	for _, tc := range []struct {
+		base string
+		want error
+	}{
+		{"https://example.org", nil},
+		{"http://[::1]:65535", nil},
+		{"http://127.0.0.1:65536", otel.ErrConfig},
+		{"https://example.org:99999999999999999999999", otel.ErrConfig},
+		{"http://localhost:0", otel.ErrConfig},
+	} {
+		_, le := langfuse.New(config(tc.base))
+		_, oe := otel.New(otel.Config{Endpoint: tc.base + "/v1/traces", ServiceName: "demo"})
+		if !errors.Is(le, tc.want) || !errors.Is(oe, tc.want) {
+			t.Errorf("%s: langfuse=%v otel=%v want=%v", tc.base, le, oe, tc.want)
+		}
+	}
+}

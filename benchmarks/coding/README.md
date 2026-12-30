@@ -25,6 +25,9 @@ REINS_TEST_HISTORY=1 go test -count=1 -v ./benchmarks/coding
 | 任务与来源 | 独立验收 | 不完整修复遗漏了什么 |
 | --- | --- | --- |
 | [评测快照隔离](testdata/eval-snapshot-isolation/prompt.md) · `d650177` | 回调通过闭包改写原始输入，再核对后续检查、预算与汇总 | 只复制 Trace，证据和用例元数据仍会变化 |
+| [CSV 验收顺序](testdata/csv-acceptance-order/prompt.md) · `85cf360` | 用真实 Go 测试生成报告，再调整诊断项的位置或移除必选项，核对命令是否正确识别回归 | 只修复测试进程退出码的处理，命令最终判定仍依赖顺序 |
+
+CSV 原版没有后来新增的判定函数。[验收补丁](testdata/csv-acceptance-order/acceptance/reorder.patch)仅在临时副本的评测器返回报告前改变结果排列或移除一项。[验收测试](testdata/csv-acceptance-order/acceptance/order_test.go)通过已有命令入口验证结果，允许不同的修复写法。
 
 ## 如何提取一题
 

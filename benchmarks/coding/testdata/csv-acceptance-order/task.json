@@ -1,0 +1,9 @@
+{
+  "fix": "85cf360ce22a4891d1eebc357fb68341dd300fad",
+  "package": "examples/coding",
+  "referenceFiles": ["acceptance.go", "main.go"],
+  "publicTest": "TestParallelReports",
+  "acceptanceTest": "TestBenchmarkCSVOrder",
+  "failure": "wrong CSV decision",
+  "paths": [":(glob)*.go", "internal", "model", "trace", "eval", "providers", "examples/coding"]
+}

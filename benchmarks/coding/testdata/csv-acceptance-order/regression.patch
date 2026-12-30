@@ -1,0 +1,22 @@
+diff --git a/examples/coding/acceptance.go b/examples/coding/acceptance.go
+index ca06042..36486f0 100644
+--- a/examples/coding/acceptance.go
++++ b/examples/coding/acceptance.go
+@@ -23,0 +24,14 @@ type archive struct {
++// Only the two independent test verdicts determine the expected CSV outcome.
++func matchesAcceptance(report eval.Report, wantCompatibility eval.Status) bool {
++	var csv, compatibility bool
++	for _, result := range report.Results {
++		switch result.Name {
++		case "TestCSV":
++			csv = result.Status == eval.Pass
++		case "TestCompatibility":
++			compatibility = result.Status == wantCompatibility
++		}
++	}
++	return csv && compatibility
++}
++
+@@ -134 +148 @@ func run(ctx context.Context, p project, model reins.Model) (archive, error) {
+-	if testErr != nil && a.Report.Results[0].Status == eval.Pass && a.Report.Results[1].Status == eval.Pass {
++	if testErr != nil && matchesAcceptance(a.Report, eval.Pass) {

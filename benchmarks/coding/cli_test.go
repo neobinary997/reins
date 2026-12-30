@@ -56,8 +56,12 @@ func TestCodingCLI(t *testing.T) {
 		t.Fatal(summary)
 	}
 	raw := read(t, base)
-	if bytes.Contains(raw, []byte("TestHidden")) || bytes.Contains(raw, []byte(`"inputs"`)) {
+	if bytes.Contains(raw, []byte("TestHidden")) || bytes.Contains(raw, []byte(`"inputs"`)) ||
+		bytes.Contains(raw, []byte("eval/check.go")) || bytes.Contains(raw, []byte("old_text")) {
 		t.Fatal("private evidence persisted by default")
+	}
+	if strings.Count(summary, "workspace_version=1 repeated_tests=0 read_bytes=13 repeated_read_bytes=0 first_public_pass_step=3 steps_after_public_pass=1") != 2 {
+		t.Fatalf("missing per-round diagnostics: %s", summary)
 	}
 	if err := RunCLI(ctx, repo, args, io.Discard); !errors.Is(err, os.ErrExist) || !bytes.Equal(raw, read(t, base)) {
 		t.Fatalf("overwrote archive: %v", err)

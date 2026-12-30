@@ -64,6 +64,7 @@ test "$status" = pass`)
 
 func TestCodingBatchFinalFiles(t *testing.T) {
 	runner := batchFixture(t, "broken", "fixed")
+	runner.diagnostics = make(map[string]sampleDiagnostics)
 	runner.system = "only change the implementation"
 	runner.newModel = func(id string) reins.Model {
 		step := 0
@@ -91,6 +92,10 @@ func TestCodingBatchFinalFiles(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	for i, s := range result.Samples {
+		d := runner.diagnostics[s.RunID]
+		if !d.matches(s) || d.WorkspaceVersion != 1 || d.FirstPublicPassStep != 0 {
+			t.Fatalf("unexpected diagnostics for %s: %+v", s.RunID, d)
+		}
 		want := eval.CasePassed
 		if i%2 == 0 {
 			want = eval.CaseFailed

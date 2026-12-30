@@ -20,8 +20,9 @@ import (
 // Each sample owns its files. Tools operate on exact archive names, never
 // on host paths. Only a test or acceptance run needs an on-disk copy.
 type workspace struct {
-	pkg   string
-	files map[string]string
+	pkg      string
+	files    map[string]string
+	progress sampleProgress
 }
 
 // Do not forward model credentials to Git or the Docker client. Filtering

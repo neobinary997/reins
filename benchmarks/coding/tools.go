@@ -42,6 +42,7 @@ func (w *workspace) tools(publicTest string, abort context.CancelCauseFunc) []re
 				abort(err)
 				return "Test environment unavailable.", err
 			}
+			w.progress.tested(filter, report.Outcome == "pass")
 			if report.Outcome != "pass" {
 				return report.Feedback, errors.New(report.Outcome)
 			}
@@ -195,10 +196,12 @@ func (w *workspace) readFile(_ context.Context, raw json.RawMessage) (string, er
 	if start > len(lines) && !(text == "" && start == 1) {
 		return "", errors.New("start_line is past the end of the file")
 	}
-	out := strings.Join(lines[start-1:min(end, len(lines))], "")
+	selected := lines[start-1 : min(end, len(lines))]
+	out := strings.Join(selected, "")
 	if len(out) > maxToolOutput {
 		return "", errors.New("range exceeds 32 KiB: request fewer lines")
 	}
+	w.progress.read(name, start, selected)
 	return out, nil
 }
 
@@ -229,6 +232,9 @@ func (w *workspace) editFile(ctx context.Context, raw json.RawMessage) (string, 
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	w.files[name] = updated
+	if updated != src {
+		w.files[name] = updated
+		w.progress.edited(name)
+	}
 	return "Updated " + name, nil
 }

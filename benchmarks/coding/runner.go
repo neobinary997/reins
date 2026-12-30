@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/neobinary997/reins"
@@ -16,11 +17,12 @@ import (
 // Choose either a known repair or an independent model factory. Only the
 // trusted scripted model needs access to the historical repair.
 type codingRunner struct {
-	repo     string
-	scripted string
-	newModel func(caseID string) reins.Model
-	system   string
-	maxSteps int
+	repo        string
+	scripted    string
+	newModel    func(caseID string) reins.Model
+	system      string
+	maxSteps    int
+	diagnostics map[string]sampleDiagnostics
 }
 
 // Bump v1 when the fixed tasks, tools, sandbox or checks change. The
@@ -59,6 +61,7 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 		})
 	}
 
+	var diagnosticsMu sync.Mutex
 	return batch.Run(ctx, suite, opts, func(ctx context.Context, sample batch.Sample) (batch.Environment, error) {
 		spec := specs[sample.Task.ID]
 		w, err := spec.workspace(ctx, r.repo)
@@ -84,7 +87,18 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 				}
 				result, err := agent.RunWith(runCtx, sample.Task.Input, reins.RunOptions{
 					System: r.system, MaxSteps: r.maxSteps,
+					Observe: func(_ context.Context, event reins.Event) {
+						if event.Kind == reins.StepStarted {
+							w.progress.step++
+						}
+					},
 				})
+				if r.diagnostics != nil && result.Trace.ID != "" {
+					d := sampleDiagnostics{Round: sample.Round, CaseID: spec.ID, toolDiagnostics: w.progress.snapshot()}
+					diagnosticsMu.Lock()
+					r.diagnostics[result.Trace.ID] = d
+					diagnosticsMu.Unlock()
+				}
 				// A sandbox abort must not cancel other samples or lose its cause.
 				if cause := context.Cause(runCtx); cause != nil && !errors.Is(err, cause) {
 					err = errors.Join(err, cause)

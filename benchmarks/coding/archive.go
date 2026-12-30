@@ -63,10 +63,30 @@ func (c experimentConfig) options() (batch.Options, error) {
 }
 
 type experimentArchive struct {
-	Version int                    `json:"version"`
-	Config  experimentConfig       `json:"config"`
-	Batch   batch.Archive          `json:"batch"`
-	Inputs  map[string]*eval.Input `json:"inputs,omitempty"`
+	Version     int                          `json:"version"`
+	Config      experimentConfig             `json:"config"`
+	Batch       batch.Archive                `json:"batch"`
+	Inputs      map[string]*eval.Input       `json:"inputs,omitempty"`
+	Diagnostics map[string]sampleDiagnostics `json:"diagnostics,omitempty"`
+}
+
+// Diagnostics are indexed by Run ID. Old archives have no measurements.
+type sampleDiagnostics struct {
+	Round  int    `json:"round"`
+	CaseID string `json:"caseID"`
+	toolDiagnostics
+}
+
+func (d sampleDiagnostics) matches(s batch.SampleResult) bool {
+	if d.Round != s.Round || d.CaseID != s.CaseID || d.WorkspaceVersion < 0 || d.RepeatedTests < 0 ||
+		d.RepeatedReadBytes < 0 || d.ReadBytes < d.RepeatedReadBytes {
+		return false
+	}
+	if d.FirstPublicPassStep == 0 {
+		return d.StepsAfterPublicPass == nil
+	}
+	return d.WorkspaceVersion > 0 && d.FirstPublicPassStep > 0 && d.StepsAfterPublicPass != nil &&
+		*d.StepsAfterPublicPass >= 0 && (s.Report == nil || s.Report.Summary.Steps-d.FirstPublicPassStep == *d.StepsAfterPublicPass)
 }
 
 func readJSON(path string, dst any) error {
@@ -88,7 +108,11 @@ func readJSON(path string, dst any) error {
 
 func loadExperiment(path string) (batch.Result, error) {
 	var a experimentArchive
-	if err := readJSON(path, &a); err != nil {
+	return a.load(path)
+}
+
+func (a *experimentArchive) load(path string) (batch.Result, error) {
+	if err := readJSON(path, a); err != nil {
 		return batch.Result{}, err
 	}
 	if a.Version != 1 {
@@ -108,14 +132,24 @@ func loadExperiment(path string) (batch.Result, error) {
 		}
 	}
 	result, err := a.Batch.Restore()
-	if err != nil || a.Inputs == nil {
+	if err != nil {
 		return result, err
 	}
 	// Optional diagnostics must belong to this plan. Reports remain the
 	// only source of verdicts, including for interrupted samples.
 	count := 0
+	matched := 0
 	for _, s := range result.Samples {
 		if s.RunID == "" {
+			continue
+		}
+		if d, ok := a.Diagnostics[s.RunID]; ok {
+			if !d.matches(s) {
+				return batch.Result{}, fmt.Errorf("invalid diagnostics for run %q", s.RunID)
+			}
+			matched++
+		}
+		if a.Inputs == nil {
 			continue
 		}
 		in := a.Inputs[s.RunID]
@@ -130,17 +164,20 @@ func loadExperiment(path string) (batch.Result, error) {
 	if count != len(a.Inputs) {
 		return batch.Result{}, errors.New("unexpected inputs outside the batch")
 	}
+	if matched != len(a.Diagnostics) {
+		return batch.Result{}, errors.New("unexpected diagnostics outside the batch")
+	}
 	return result, nil
 }
 
 // Publish a complete private file without replacing another run's archive,
 // even when two processes race to publish to the same path.
-func saveExperiment(path string, cfg experimentConfig, result batch.Result, inputs bool) error {
+func (a experimentArchive) save(path string, result batch.Result, inputs bool) error {
 	archive, err := result.Archive()
 	if err != nil {
 		return err
 	}
-	a := experimentArchive{Version: 1, Config: cfg, Batch: archive}
+	a.Version, a.Batch = 1, archive
 	if inputs {
 		a.Inputs = make(map[string]*eval.Input)
 		for _, s := range result.Samples {

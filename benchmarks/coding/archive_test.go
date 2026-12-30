@@ -44,6 +44,11 @@ func TestCodingArchiveValidation(t *testing.T) {
 		{`"public_tests","acceptance_tests"`, `"public_tests"`, false},
 		{`"Report":{"RunID":"`, `"Report":{"RunID":"foreign-`, false},
 		{`"batch":`, `"inputs":{},"batch":`, false},
+		{`"round":1`, `"round":2`, false},
+		{`"caseID":"probe"`, `"caseID":"other"`, false},
+		{`"diagnostics":{"`, `"diagnostics":{"foreign-`, false},
+		{`"stepsAfterPublicPass":1`, `"stepsAfterPublicPass":0`, false},
+		{`"repeatedReadBytes":0`, `"repeatedReadBytes":14`, false},
 	} {
 		if !strings.Contains(string(data), tc.from) {
 			t.Fatalf("missing test field %s", tc.from)

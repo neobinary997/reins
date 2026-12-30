@@ -72,11 +72,12 @@ func RunCLI(ctx context.Context, repo string, args []string, out io.Writer) erro
 		if flags.NArg() != 1 {
 			return errors.New(usage)
 		}
-		r, err := loadExperiment(flags.Arg(0))
+		var a experimentArchive
+		r, err := a.load(flags.Arg(0))
 		if err != nil {
 			return err
 		}
-		return printSummary(out, r, *asJSON)
+		return a.printSummary(out, r, *asJSON)
 	default:
 		if flags.NArg() != 2 {
 			return errors.New(usage)
@@ -106,7 +107,8 @@ func runExperiment(ctx context.Context, repo, config, path string, live, inputs,
 	if err != nil {
 		return err
 	}
-	runner := codingRunner{repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps}
+	a := experimentArchive{Config: cfg, Diagnostics: make(map[string]sampleDiagnostics)}
+	runner := codingRunner{repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps, diagnostics: a.Diagnostics}
 	if live != (cfg.Model != "") {
 		return errors.New("model configurations require -live, scripted configurations forbid it")
 	}
@@ -132,7 +134,7 @@ func runExperiment(ctx context.Context, repo, config, path string, live, inputs,
 	if len(result.Samples) == 0 {
 		return runErr
 	}
-	if err := saveExperiment(path, cfg, result, inputs); err != nil {
+	if err := a.save(path, result, inputs); err != nil {
 		return errors.Join(runErr, fmt.Errorf("save archive %s: %w", path, err))
 	}
 	for _, s := range result.Samples {
@@ -147,10 +149,10 @@ func runExperiment(ctx context.Context, repo, config, path string, live, inputs,
 			break
 		}
 	}
-	return errors.Join(runErr, printSummary(out, result, asJSON))
+	return errors.Join(runErr, a.printSummary(out, result, asJSON))
 }
 
-func printSummary(out io.Writer, result batch.Result, asJSON bool) error {
+func (a experimentArchive) printSummary(out io.Writer, result batch.Result, asJSON bool) error {
 	s, err := result.Summary()
 	if err != nil {
 		return err
@@ -179,6 +181,13 @@ func printSummary(out io.Writer, result batch.Result, asJSON bool) error {
 			}
 			for _, e := range sample.Report.Errors {
 				fmt.Fprintf(&b, " %s=check_error", e.Name)
+			}
+		}
+		if d, ok := a.Diagnostics[sample.RunID]; ok {
+			fmt.Fprintf(&b, " workspace_version=%d repeated_tests=%d read_bytes=%d repeated_read_bytes=%d",
+				d.WorkspaceVersion, d.RepeatedTests, d.ReadBytes, d.RepeatedReadBytes)
+			if d.StepsAfterPublicPass != nil {
+				fmt.Fprintf(&b, " first_public_pass_step=%d steps_after_public_pass=%d", d.FirstPublicPassStep, *d.StepsAfterPublicPass)
 			}
 		}
 		b.WriteByte('\n')

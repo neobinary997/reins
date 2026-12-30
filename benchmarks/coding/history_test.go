@@ -77,7 +77,8 @@ func verifyTasks(t *testing.T, docker bool) {
 	}
 }
 
-func verify(t *testing.T, dir string, spec task, w *workspace, variant string, docker bool) {
+func variantDir(t *testing.T, dir string, spec task, w *workspace, variant string) string {
+	t.Helper()
 	work, err := w.materialize(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +100,11 @@ func verify(t *testing.T, dir string, spec task, w *workspace, variant string, d
 	case "regression":
 		apply(t, work, filepath.Join(dir, "regression.patch"))
 	}
+	return work
+}
+
+func verify(t *testing.T, dir string, spec task, w *workspace, variant string, docker bool) {
+	work := variantDir(t, dir, spec, w, variant)
 	if docker {
 		// The trusted patches only change existing files. Rebuild this
 		// variant's in-memory snapshot before either isolated run.

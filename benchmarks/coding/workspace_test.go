@@ -15,10 +15,14 @@ func fixtureArchive(t *testing.T, extra tar.Header) []byte {
 	var b bytes.Buffer
 	tw := tar.NewWriter(&b)
 	for _, name := range []string{"go.mod", "eval/check.go", "eval/check_test.go", "trace/run.go"} {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Size: int64(len(name))}); err != nil {
+		body := name
+		if name == "go.mod" {
+			body = "module github.com/neobinary997/reins\n"
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Size: int64(len(body))}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tw.Write([]byte(name)); err != nil {
+		if _, err := tw.Write([]byte(body)); err != nil {
 			t.Fatal(err)
 		}
 	}

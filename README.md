@@ -217,7 +217,7 @@ bash scripts/check-offline.sh
 
 [离线回归检查](examples/coding/README.md#在-ci-中运行离线检查)把当前 CSV 修复与已通过验收的固定基线比较，再用已知回归验证拦截是否生效。无需模型密钥或 Docker。
 
-[Coding Agent 历史缺陷任务](benchmarks/coding/README.md)从三个真实修复提交提取问题。用父版本、参考修复和不完整修复离线验证每题的独立验收，需本地保留对应 Git 历史。
+[Coding Agent 历史缺陷任务](benchmarks/coding/README.md)从三个真实修复提交提取问题。保留对应 Git 历史即可复验每题的独立验收。另可用 Docker [比较两批预设修复](benchmarks/coding/README.md#用-agent-比较两批修复)，观察公开测试全部通过时，哪些用例仍有回归。
 
 [架构原则](docs/principles.md) · [核心设计](docs/design.md) · [Trace v1](docs/design.md#trace-v1) · [开发指南](docs/development.md) · [性能审查](docs/performance-review.md) · [示例性能实测](docs/performance-results.md)
 

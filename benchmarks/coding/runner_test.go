@@ -28,9 +28,11 @@ name=TestPublic
 status=pass
 case "$*" in
     *TestOffline*) exit 125 ;;
+    *TestFailure*) name=TestFailure; status=fail ;;
     *TestHidden*)
         test -f "$src/eval/hidden_test.go"
         if [ "$body" = unavailable ]; then exit 125; fi
+        if [ "$body" = regression ]; then status=fail; fi
         name=TestHidden ;;
     *)
         test ! -e "$src/eval/hidden_test.go"

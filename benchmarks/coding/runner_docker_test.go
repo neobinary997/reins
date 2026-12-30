@@ -2,16 +2,27 @@ package coding
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/neobinary997/reins"
 	"github.com/neobinary997/reins/batch"
 	"github.com/neobinary997/reins/eval"
 	"github.com/neobinary997/reins/trace"
 )
 
 func TestDockerCodingBatch(t *testing.T) {
+	testDockerCodingBatch(t, false)
+}
+
+func TestDockerFinishHints(t *testing.T) {
+	testDockerCodingBatch(t, true)
+}
+
+func testDockerCodingBatch(t *testing.T, finish bool) {
+	t.Helper()
 	if os.Getenv("REINS_TEST_DOCKER") != "1" {
 		t.Skip("requires Docker and the pinned Git history")
 	}
@@ -23,12 +34,41 @@ func TestDockerCodingBatch(t *testing.T) {
 	run := func(variant string, want eval.Outcome) batch.Result {
 		t.Helper()
 		runner := codingRunner{repo: "../..", scripted: variant, diagnostics: make(map[string]sampleDiagnostics)}
+		label := variant
+		if finish {
+			// Prepare a trusted script for each case. In this experiment it
+			// must see the finish hint before it will return the final answer.
+			models := make(map[string]reins.Model)
+			for _, spec := range tasks {
+				w, err := spec.workspace(ctx, runner.repo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				m, err := scriptedModel(ctx, runner.repo, spec, w, variant)
+				if err != nil {
+					t.Fatal(err)
+				}
+				generate := m.Generate
+				m.Generate = func(ctx context.Context, req reins.Request) (reins.Reply, error) {
+					last := req.Messages[len(req.Messages)-1].Result
+					ready := last != nil && last.CallID == "tests" && last.ErrorKind == ""
+					if strings.Contains(req.System, "Summarize the changes and test results now") != ready {
+						return reins.Reply{}, errors.New("finish hint disagrees with public results")
+					}
+					return generate(ctx, req)
+				}
+				models[spec.ID] = m
+			}
+			runner.newModel = func(id string) reins.Model { return models[id] }
+			runner.scripted, runner.system, runner.finishHints = "", codingPrompt, true
+			label += "-" + finishPromptVersion
+		}
 		wantTools := map[string]int{"batch-paused-run": 3, "csv-acceptance-order": 3, "eval-snapshot-isolation": 3}
 		if variant == "reference" {
 			wantTools["batch-paused-run"] = 5
 			wantTools["csv-acceptance-order"] = 5
 		}
-		result, err := runner.run(ctx, batch.Options{ID: "history-" + variant, Variant: variant, Parallelism: 2})
+		result, err := runner.run(ctx, batch.Options{ID: "history-" + label, Variant: label, Parallelism: 2})
 		if err != nil || len(result.Samples) != len(tasks) {
 			t.Fatalf("%s: %d samples, err=%v", variant, len(result.Samples), err)
 		}

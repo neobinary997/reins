@@ -13,14 +13,16 @@ type toolDiagnostics struct {
 
 // The loop runs tools in order. Each sample owns its own progress.
 type sampleProgress struct {
-	step   int
-	counts toolDiagnostics
-	passed map[string]bool
-	seen   map[string]map[int]bool
+	step         int
+	counts       toolDiagnostics
+	verification verificationState
+	passed       map[string]bool
+	seen         map[string]map[int]bool
 }
 
 func (p *sampleProgress) edited(name string) {
 	p.counts.WorkspaceVersion++
+	p.verification = unverified
 	p.passed = nil
 	delete(p.seen, name)
 }
@@ -30,7 +32,15 @@ func (p *sampleProgress) tested(filter string, passed bool) {
 		p.counts.RepeatedTests++
 	}
 	if !passed {
+		p.verification = needsRetest
 		return
+	}
+	// A focused success cannot restore a previous package pass after
+	// a failure. Keep the historical counts independent of this state.
+	if filter == "" {
+		p.verification = packagePassed
+	} else if p.verification == unverified {
+		p.verification = focusedPassed
 	}
 	if p.passed == nil {
 		p.passed = make(map[string]bool)

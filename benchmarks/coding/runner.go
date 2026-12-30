@@ -21,6 +21,7 @@ type codingRunner struct {
 	scripted    string
 	newModel    func(caseID string) reins.Model
 	system      string
+	finishHints bool
 	maxSteps    int
 	diagnostics map[string]sampleDiagnostics
 	liveModel   string
@@ -96,6 +97,9 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 			}
 		} else {
 			model = r.newModel(spec.ID)
+		}
+		if r.finishHints {
+			model = w.progress.withFinishHints(model, r.maxSteps)
 		}
 		d := sampleDiagnostics{Round: sample.Round, CaseID: spec.ID}
 		var interrupted bool

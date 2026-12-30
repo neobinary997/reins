@@ -131,7 +131,10 @@ func runExperiment(ctx context.Context, repo, config, path string, budget *token
 		return err
 	}
 	a := experimentArchive{Config: cfg, Budget: budget, Diagnostics: make(map[string]sampleDiagnostics)}
-	runner := codingRunner{repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps, diagnostics: a.Diagnostics, budget: budget}
+	runner := codingRunner{
+		repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps, diagnostics: a.Diagnostics, budget: budget,
+		finishHints: cfg.Prompt == finishPromptVersion,
+	}
 	if (budget != nil) != (cfg.Model != "") {
 		return errors.New("model configurations require -live, scripted configurations forbid it")
 	}

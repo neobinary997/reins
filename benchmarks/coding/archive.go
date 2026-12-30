@@ -20,6 +20,7 @@ import (
 type experimentConfig struct {
 	Scripted    string `json:"scripted,omitempty"`
 	Model       string `json:"model,omitempty"`
+	Prompt      string `json:"prompt,omitempty"`
 	Repeats     int    `json:"repeats"`
 	Parallelism int    `json:"parallelism"`
 	MaxSteps    int    `json:"maxSteps"`
@@ -31,9 +32,16 @@ func (c *experimentConfig) UnmarshalJSON(data []byte) error {
 	var cfg experimentConfig
 	fields := map[string]any{
 		"scripted": &cfg.Scripted, "model": &cfg.Model, "repeats": &cfg.Repeats, "parallelism": &cfg.Parallelism,
-		"maxSteps": &cfg.MaxSteps, "timeout": &cfg.Timeout,
+		"maxSteps": &cfg.MaxSteps, "timeout": &cfg.Timeout, "prompt": &cfg.Prompt,
 	}
-	if arguments(data, fields) != nil || len(fields) != 1 || (fields["model"] == nil && fields["scripted"] == nil) {
+	if arguments(data, fields) != nil {
+		return errors.New("invalid configuration fields")
+	}
+	if fields["prompt"] == nil && cfg.Prompt == "" {
+		return errors.New("prompt must be a non-empty version")
+	}
+	delete(fields, "prompt")
+	if len(fields) != 1 || (fields["model"] == nil && fields["scripted"] == nil) {
 		return errors.New("invalid configuration: specify either scripted or model, plus repeats, parallelism, maxSteps and timeout exactly once")
 	}
 	*c = cfg
@@ -46,9 +54,19 @@ func (c experimentConfig) options() (batch.Options, error) {
 	var variant string
 	switch {
 	case c.Model == "" && (c.Scripted == "reference" || c.Scripted == "regression"):
+		if c.Prompt != "" {
+			return batch.Options{}, errors.New("prompt requires a model configuration")
+		}
 		variant = "scripted-" + c.Scripted
 	case c.Scripted == "" && modelCode.MatchString(c.Model):
-		variant = "bailian-" + c.Model + "-coding-v1"
+		prompt := c.Prompt
+		if prompt == "" {
+			prompt = basePromptVersion
+		}
+		if prompt != basePromptVersion && prompt != finishPromptVersion {
+			return batch.Options{}, errors.New("unknown coding prompt version")
+		}
+		variant = "bailian-" + c.Model + "-" + prompt
 	default:
 		return batch.Options{}, errors.New("expected scripted reference/regression or a valid model code")
 	}

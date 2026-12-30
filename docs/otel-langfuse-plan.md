@@ -24,7 +24,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 | M1 | 通用 OTLP 导出器 | 标准 Collector 还原调用树，重试、用量和错误不失真 | 已通过 |
 | M2 | Langfuse Trace 适配 | 本地实例可查完整执行过程，默认无正文 | 已通过 |
 | M3 | Langfuse Scores | 检查结果正确关联，可独立补传，不重复计分 | 已通过 |
-| M4 | Langfuse Experiments | 两组配置按相同用例对齐，多轮不覆盖 | 未开始 |
+| M4 | Langfuse Experiments | 两组配置按相同用例对齐，多轮不覆盖 | 已通过 |
 | M5 | 示例、CI、文档与发布准备 | 从干净环境复现 CSV 回归，验证两个 Go 模块 | 未开始 |
 
 每阶段记录提交、工具与服务版本、复现命令、预期与实际、未覆盖项。标明证据来自单测、真实 Collector、真实 Langfuse API 还是 UI。不得把模拟响应写成真实平台验证。
@@ -114,7 +114,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ## M3　评分同步与历史补传
 
-**验证记录**　4.107.0 实例的 /api/openapi.yaml 指明 POST /api/public/scores 使用数组，202 为异步接收，207 只保证计数和消息。同一 ID 更新还必须复用 timestamp。固定使用原 Run 结束时间（毫秒），报告单传须显式传同一时间。每请求一分避免猜测拒收对象，不发送理由。相同版本更新已列出的成绩，省略项不动。分名使用固定前缀和最多 128 字符别名或摘要。
+**验证记录**　提交 98c62c9。4.107.0 实例的 /api/openapi.yaml 指明 POST /api/public/scores 使用数组，202 为异步接收，207 只保证计数和消息。同一 ID 更新还必须复用 timestamp。固定使用原 Run 结束时间（毫秒），报告单传须显式传同一时间。每请求一分避免猜测拒收对象，不发送理由。相同版本更新已列出的成绩，省略项不动。分名使用固定前缀和最多 128 字符别名或摘要。
 
 沿用 M2 环境执行 `go test -count=1 -run TestLiveScores -v ./langfuse`。使用 compatible 磁盘报告，v3/scores 按 Trace 查询并比对每个 ID、关联和值。v1 首次 5 条，重复仍 5 条，v2 后 10 条。检查错误、诊断证据不足、部分拒收及超时通过本地测试。根模块 TestCodingAgent 复验正反例及缺失和损坏证据。
 
@@ -139,13 +139,15 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ## M4　批量实验与逐例比较
 
+**验证记录**　自托管 4.107.0，沿用 M2 环境执行 `go test -count=1 -run 'TestInventory|TestLiveExperiments' -v ./langfuse`。真实 batch.Run 的 baseline-d8ba3a57 和 candidate-43d8c3b1 各两轮。experiment-items API 逐个核对 4 个实验的 8 个根、独立 Trace、数据集、用例、脱敏输入输出和任务分。UI 以 baseline 为基准对比 r1，2 个用例均配对，100% → 50%，回归 1 项。batch.Compare 两轮合计 2 次回归、2 次共同通过。归档恢复、错配、缺失、暂停、取消及部分失败由本地测试验证。
+
 ### 实施任务
 
-- [ ] 对照[批次结果](../batch/result.go)与[实验属性规范](https://langfuse.com/integrations/native/opentelemetry/experiments)。在首次导出前按 `result.Experiment(round)` 取得每轮计划和已验证报告，核对样本的轮次、用例、Run、Trace、报告和计划关联。整批结构矛盾时零发送。
-- [ ] 每轮对应一个实验，实验 ID 使用该轮 Experiment ID 的稳定映射。显示名包含 Variant、批次短标识及轮次。数据集标识按项目范围和 SuiteRevision 稳定生成，用例标识按数据集和 CaseID 生成。同套题不同 Variant 可对齐，不同版本不能混用。保留完整本地 ID 对照，外发时遵守脱敏约束。
-- [ ] 每个已启动且有完整终态 Trace 的样本独占一条根 Trace。不要在整批上方再套一个父 Span。所有相关 Span 均带 `langfuse.experiment.id`、`langfuse.experiment.name`、`langfuse.experiment.dataset.id`、`langfuse.experiment.item.id` 和 `langfuse.experiment.item.root_observation_id`。最后一个值等于该条根 Span ID。
-- [ ] 根输入使用稳定、安全的用例标识，根输出使用明确标注的脱敏结果摘要，验证两版能按同一输入对齐。原始题面、预期答案、模型正文及源码不上传。若目标版本不支持安全摘要展示，记录限制，不能通过放开正文规避。
-- [ ] 先提交带实验属性的 Trace，再关联评分。对单个样本的发送错误保存阶段和状态，其他有效样本可继续。取消后停止新请求。未启动样本不造 Trace，缺报告样本不造分。输出计划数、发送数、缺失数和失败数，避免平台只显示可见样本造成误读。
+- [x] 对照[批次结果](../batch/result.go)与[实验属性规范](https://langfuse.com/integrations/native/opentelemetry/experiments)。在首次导出前按 `result.Experiment(round)` 取得每轮计划和已验证报告，核对样本的轮次、用例、Run、Trace、报告和计划关联。整批结构矛盾时零发送。
+- [x] 每轮对应一个实验，实验 ID 使用该轮 Experiment ID 的稳定映射。显示名包含 Variant、批次短标识及轮次。数据集标识按项目范围和 SuiteRevision 稳定生成，用例标识按数据集和 CaseID 生成。同套题不同 Variant 可对齐，不同版本不能混用。保留完整本地 ID 对照，外发时遵守脱敏约束。
+- [x] 每个已启动且有完整终态 Trace 的样本独占一条根 Trace。不要在整批上方再套一个父 Span。所有相关 Span 均带 `langfuse.experiment.id`、`langfuse.experiment.name`、`langfuse.experiment.dataset.id`、`langfuse.experiment.item.id` 和 `langfuse.experiment.item.root_observation_id`。最后一个值等于该条根 Span ID。
+- [x] 根输入使用稳定、安全的用例标识，根输出使用明确标注的脱敏结果摘要，验证两版能按同一输入对齐。原始题面、预期答案、模型正文及源码不上传。若目标版本不支持安全摘要展示，记录限制，不能通过放开正文规避。
+- [x] 先提交带实验属性的 Trace，再关联评分。对单个样本的发送错误保存阶段和状态，其他有效样本可继续。取消后停止新请求。未启动样本不造 Trace，缺报告样本不造分。输出计划数、发送数、缺失数和失败数，避免平台只显示可见样本造成误读。
 
 | 可用数据 | 允许操作 |
 | --- | --- |
@@ -156,9 +158,9 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ### 验收
 
-- [ ] 两种 Variant、每种两轮、每轮两个用例，全部启动且有完整记录时，平台应有 4 个实验、8 条独立 Trace。重复用例跨轮不会覆盖。同轮两个 Variant 的用例在 UI 可配对，逐项核对回归方向。
-- [ ] 交换样本顺序、混入其他批次的 Run、重复占用同一用例位置、改变 SuiteRevision。应按标识正确关联或明确拒绝，不能凭数组下标错配。覆盖暂停、未启动、缺 Trace、缺报告、取消和部分发送失败。
-- [ ] 对比原始批次与恢复后批次，确认归档不能凭空生成 Span。平台的配对覆盖数与通过率按实际分母解释。多轮指标、未知样本和 CI 判定仍以 [batch.Compare](batch.md#跨轮统计比较) 为准。
+- [x] 两种 Variant、每种两轮、每轮两个用例，全部启动且有完整记录时，平台应有 4 个实验、8 条独立 Trace。重复用例跨轮不会覆盖。同轮两个 Variant 的用例在 UI 可配对，逐项核对回归方向。
+- [x] 交换样本顺序、混入其他批次的 Run、重复占用同一用例位置、改变 SuiteRevision。应按标识正确关联或明确拒绝，不能凭数组下标错配。覆盖暂停、未启动、缺 Trace、缺报告、取消和部分发送失败。
+- [x] 对比原始批次与恢复后批次，确认归档不能凭空生成 Span。平台的配对覆盖数与通过率按实际分母解释。多轮指标、未知样本和 CI 判定仍以 [batch.Compare](batch.md#跨轮统计比较) 为准。
 
 ## M5　端到端验收与交付
 

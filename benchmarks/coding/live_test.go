@@ -59,7 +59,7 @@ func TestCodingCLILiveValidation(t *testing.T) {
 			}
 			args := []string{"run", "-config", config, "-out", out}
 			if tc.live {
-				args = append(args, "-live")
+				args = append(args, "-live", "-max-tokens", "30")
 			}
 			var stdout bytes.Buffer
 			err := RunCLI(context.Background(), repo, args, &stdout)
@@ -83,7 +83,7 @@ func TestCodingCLILiveHTTPError(t *testing.T) {
 	repo := cliFixture(t)
 	path := filepath.Join(repo, "failure.json")
 	err := RunCLI(context.Background(), repo, []string{
-		"run", "-live", "-config", "configs/deepseek.json", "-out", path,
+		"run", "-live", "-max-tokens", "30", "-config", "configs/deepseek.json", "-out", path,
 	}, io.Discard)
 	var status *openai.HTTPError
 	if !errors.As(err, &status) || status.StatusCode != http.StatusForbidden {
@@ -160,7 +160,7 @@ fi
 		t.Fatal(err)
 	}
 	var stdout bytes.Buffer
-	args := []string{"run", "-live", "-config", config, "-out", out}
+	args := []string{"run", "-live", "-max-tokens", "30", "-config", config, "-out", out}
 	if err := RunCLI(context.Background(), repo, args, &stdout); err != nil {
 		t.Fatal(err)
 	}

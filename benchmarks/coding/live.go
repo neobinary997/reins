@@ -25,6 +25,7 @@ func (r *codingRunner) useBailian(name string) error {
 		return err
 	}
 	r.system = codingPrompt
+	r.liveModel = name
 	// The adapter is stateless. Each sample owns its Agent and history.
 	r.newModel = func(string) reins.Model { return model }
 	return nil

@@ -22,7 +22,7 @@ func TestDockerCodingBatch(t *testing.T) {
 	}
 	run := func(variant string, want eval.Outcome) batch.Result {
 		t.Helper()
-		runner := codingRunner{repo: "../..", scripted: variant}
+		runner := codingRunner{repo: "../..", scripted: variant, diagnostics: make(map[string]sampleDiagnostics)}
 		wantTools := map[string]int{"batch-paused-run": 3, "csv-acceptance-order": 3, "eval-snapshot-isolation": 3}
 		if variant == "reference" {
 			wantTools["batch-paused-run"] = 5
@@ -44,6 +44,11 @@ func TestDockerCodingBatch(t *testing.T) {
 				if !ok || !strings.Contains(raw, spec.Failure) {
 					t.Fatalf("%s did not trigger the intended assertion", s.CaseID)
 				}
+			}
+			d := runner.diagnostics[s.RunID]
+			if !d.matches(s) || d.StepsAfterPublicPass == nil || *d.StepsAfterPublicPass != 1 ||
+				d.RepeatedTests != 0 || d.ReadBytes == 0 || d.RepeatedReadBytes != 0 {
+				t.Fatalf("%s/%s: unexpected tool counts %+v", variant, s.CaseID, d)
 			}
 			t.Logf("%s/%s: stop=%s outcome=%s tools=%d", variant, s.CaseID, s.StopReason, s.Outcome, s.Report.Summary.ToolsStarted)
 		}

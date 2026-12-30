@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/neobinary997/reins/batch"
@@ -18,12 +19,14 @@ import (
 )
 
 const usage = `Usage:
-  codingbench run -config CONFIG.json -out NEW.json [-live] [-inputs] [-json]
+  codingbench run -config CONFIG.json -out NEW.json [-live -max-tokens N] [-inputs] [-json]
   codingbench summary [-json] ARCHIVE.json
   codingbench compare [-json] BASELINE.json CANDIDATE.json
 
 Run from the repository root with Docker and the pinned Git history.
 -live allows billable calls using DASHSCOPE_BASE_URL and DASHSCOPE_API_KEY.
+-max-tokens is required with -live (parallelism 1). One request may exceed
+the batch input + output threshold. Progress is written to stderr.
 -inputs includes task text, traces and private test evidence in the archive.
 Summary and compare read saved reports offline. -json prints SDK statistics.
 `
@@ -32,6 +35,10 @@ Summary and compare read saved reports offline. -json prints SDK statistics.
 // A failed task is a valid measurement. Interrupted or inconclusive runs
 // return an error after saving any valid partial batch.
 func RunCLI(ctx context.Context, repo string, args []string, out io.Writer) error {
+	return runCLI(ctx, repo, args, out, os.Stderr)
+}
+
+func runCLI(ctx context.Context, repo string, args []string, out, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -49,11 +56,20 @@ func RunCLI(ctx context.Context, repo string, args []string, out io.Writer) erro
 	asJSON := flags.Bool("json", false, "print JSON statistics")
 	var config, path string
 	var inputs, live bool
+	var maxTokens int64
 	if args[0] == "run" {
 		flags.StringVar(&config, "config", "", "experiment configuration")
 		flags.StringVar(&path, "out", "", "new archive path")
 		flags.BoolVar(&inputs, "inputs", false, "include private evaluation inputs")
 		flags.BoolVar(&live, "live", false, "allow billable model requests")
+		flags.Func("max-tokens", "batch token threshold", func(value string) error {
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || n <= 0 || maxTokens != 0 {
+				return errors.New("specify one positive decimal threshold")
+			}
+			maxTokens = n
+			return nil
+		})
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -67,7 +83,14 @@ func RunCLI(ctx context.Context, repo string, args []string, out io.Writer) erro
 		if flags.NArg() != 0 || config == "" || path == "" {
 			return errors.New(usage)
 		}
-		return runExperiment(ctx, repo, config, path, live, inputs, *asJSON, out)
+		if live != (maxTokens > 0) {
+			return errors.New("specify -live and -max-tokens N together")
+		}
+		var budget *tokenBudget
+		if live {
+			budget = newBudget(maxTokens, stderr)
+		}
+		return runExperiment(ctx, repo, config, path, budget, inputs, *asJSON, out)
 	case "summary":
 		if flags.NArg() != 1 {
 			return errors.New(usage)
@@ -98,7 +121,7 @@ func RunCLI(ctx context.Context, repo string, args []string, out io.Writer) erro
 	}
 }
 
-func runExperiment(ctx context.Context, repo, config, path string, live, inputs, asJSON bool, out io.Writer) error {
+func runExperiment(ctx context.Context, repo, config, path string, budget *tokenBudget, inputs, asJSON bool, out io.Writer) error {
 	var cfg experimentConfig
 	if err := readJSON(config, &cfg); err != nil {
 		return err
@@ -107,12 +130,15 @@ func runExperiment(ctx context.Context, repo, config, path string, live, inputs,
 	if err != nil {
 		return err
 	}
-	a := experimentArchive{Config: cfg, Diagnostics: make(map[string]sampleDiagnostics)}
-	runner := codingRunner{repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps, diagnostics: a.Diagnostics}
-	if live != (cfg.Model != "") {
+	a := experimentArchive{Config: cfg, Budget: budget, Diagnostics: make(map[string]sampleDiagnostics)}
+	runner := codingRunner{repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps, diagnostics: a.Diagnostics, budget: budget}
+	if (budget != nil) != (cfg.Model != "") {
 		return errors.New("model configurations require -live, scripted configurations forbid it")
 	}
-	if live {
+	if budget != nil {
+		if cfg.Parallelism != 1 {
+			return errors.New("-max-tokens requires parallelism 1")
+		}
 		if err := runner.useBailian(cfg.Model); err != nil {
 			return err
 		}
@@ -162,6 +188,9 @@ func (a experimentArchive) printSummary(out io.Writer, result batch.Result, asJS
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "batch=%s variant=%s suite=%s repeats=%d\n", s.ID, s.Variant, s.SuiteRevision, s.Repeats)
+	if a.Budget != nil {
+		fmt.Fprintf(&b, "budget %s\n", a.Budget.summary())
+	}
 	for _, sample := range result.Samples {
 		fmt.Fprintf(&b, "round=%d case=%s status=%s outcome=%s", sample.Round, sample.CaseID, sample.Status, sample.Outcome)
 		if sample.RunID != "" {
@@ -184,6 +213,12 @@ func (a experimentArchive) printSummary(out io.Writer, result batch.Result, asJS
 			}
 		}
 		if d, ok := a.Diagnostics[sample.RunID]; ok {
+			if d.WarningStep != 0 {
+				fmt.Fprintf(&b, " warning_step=%d", d.WarningStep)
+			}
+			if d.BudgetEvent != "" {
+				fmt.Fprintf(&b, " budget_event=%s", d.BudgetEvent)
+			}
 			fmt.Fprintf(&b, " workspace_version=%d repeated_tests=%d read_bytes=%d repeated_read_bytes=%d",
 				d.WorkspaceVersion, d.RepeatedTests, d.ReadBytes, d.RepeatedReadBytes)
 			if d.StepsAfterPublicPass != nil {

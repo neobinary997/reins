@@ -23,12 +23,18 @@ type codingRunner struct {
 	system      string
 	maxSteps    int
 	diagnostics map[string]sampleDiagnostics
+	liveModel   string
+	budget      *tokenBudget
 }
 
 // Bump v1 when the fixed tasks, tools, sandbox or checks change. The
 // model and system prompt belong to the caller's variant, not the suite.
-func codingRevision(steps int, timeout time.Duration) string {
-	return fmt.Sprintf("reins-history-v1/steps=%d/timeout=%s", steps, timeout)
+func codingRevision(steps int, timeout time.Duration, maxTokens int64) string {
+	revision := fmt.Sprintf("reins-history-v1/steps=%d/timeout=%s", steps, timeout)
+	if maxTokens > 0 {
+		revision += fmt.Sprintf("/max-tokens=%d", maxTokens)
+	}
+	return revision
 }
 
 func requiredChecks() []string {
@@ -50,7 +56,14 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 	if opts.Timeout == 0 {
 		opts.Timeout = 5 * time.Minute
 	}
-	suite := batch.Suite{Revision: codingRevision(r.maxSteps, opts.Timeout)}
+	var limit int64
+	if r.budget != nil {
+		if r.scripted != "" || opts.Parallelism > 1 || r.budget.MaxTokens <= 0 {
+			return batch.Result{}, fmt.Errorf("%w: -max-tokens requires a positive limit and serial live execution", eval.ErrInvalidInput)
+		}
+		limit = r.budget.MaxTokens
+	}
+	suite := batch.Suite{Revision: codingRevision(r.maxSteps, opts.Timeout, limit)}
 	specs := make(map[string]task, len(tasks))
 	for _, spec := range tasks {
 		specs[spec.ID] = spec
@@ -61,8 +74,15 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 		})
 	}
 
+	if r.budget != nil {
+		if err := r.budget.plan(r.repo, r.liveModel, suite, opts, r.maxSteps); err != nil {
+			return batch.Result{}, err
+		}
+	}
+	batchCtx, stopBatch := context.WithCancelCause(ctx)
+	defer stopBatch(nil)
 	var diagnosticsMu sync.Mutex
-	return batch.Run(ctx, suite, opts, func(ctx context.Context, sample batch.Sample) (batch.Environment, error) {
+	result, err := batch.Run(batchCtx, suite, opts, func(ctx context.Context, sample batch.Sample) (batch.Environment, error) {
 		spec := specs[sample.Task.ID]
 		w, err := spec.workspace(ctx, r.repo)
 		if err != nil {
@@ -77,39 +97,78 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 		} else {
 			model = r.newModel(spec.ID)
 		}
-		return batch.Environment{
-			Run: func(ctx context.Context) (trace.Run, error) {
-				runCtx, abort := context.WithCancelCause(ctx)
-				defer abort(nil)
-				agent, err := reins.New(model, w.tools(spec.PublicTest, abort)...)
-				if err != nil {
-					return trace.Run{}, err
+		d := sampleDiagnostics{Round: sample.Round, CaseID: spec.ID}
+		var interrupted bool
+		var closeSample func(context.Context) error
+		if r.budget != nil {
+			model = r.budget.wrap(model, &w.progress, &d)
+			// Close runs after final evidence and evaluation, before the next
+			// serial slot. A completed last sample needs no cancellation.
+			closeSample = func(context.Context) error {
+				hasNext := sample.Round < opts.Repeats || spec.ID != tasks[len(tasks)-1].ID
+				if reason := r.budget.stop(); reason != nil && (hasNext || interrupted) {
+					stopBatch(reason)
 				}
-				result, err := agent.RunWith(runCtx, sample.Task.Input, reins.RunOptions{
-					System: r.system, MaxSteps: r.maxSteps,
-					Observe: func(_ context.Context, event reins.Event) {
-						if event.Kind == reins.StepStarted {
-							w.progress.step++
-						}
-					},
-				})
-				if r.diagnostics != nil && result.Trace.ID != "" {
-					d := sampleDiagnostics{Round: sample.Round, CaseID: spec.ID, toolDiagnostics: w.progress.snapshot()}
+				return nil
+			}
+		}
+		return batch.Environment{
+			Close: closeSample,
+			Run: func(ctx context.Context) (trace.Run, error) {
+				run, err := r.runAgent(ctx, model, w, spec)
+				interrupted = errors.Is(err, errBudgetExhausted) || errors.Is(err, errUsageUnknown)
+				if r.diagnostics != nil && run.ID != "" {
+					d.toolDiagnostics = w.progress.snapshot()
 					diagnosticsMu.Lock()
-					r.diagnostics[result.Trace.ID] = d
+					r.diagnostics[run.ID] = d
 					diagnosticsMu.Unlock()
 				}
-				// A sandbox abort must not cancel other samples or lose its cause.
-				if cause := context.Cause(runCtx); cause != nil && !errors.Is(err, cause) {
-					err = errors.Join(err, cause)
-				}
-				return result.Trace, err
+				return run, err
 			},
 			Collect: func(ctx context.Context, runID string) ([]eval.Evidence, error) {
 				return w.collect(ctx, spec, filepath.Join(dir, spec.ID), runID)
 			},
 		}, nil
 	})
+	if cause := context.Cause(batchCtx); cause != nil && !errors.Is(err, cause) {
+		err = errors.Join(err, cause)
+	}
+	return result, err
+}
+
+func (r codingRunner) runAgent(ctx context.Context, model reins.Model, w *workspace, spec task) (trace.Run, error) {
+	runCtx, abort := context.WithCancelCause(ctx)
+	defer abort(nil)
+	agent, err := reins.New(model, w.tools(spec.PublicTest, abort)...)
+	if err != nil {
+		return trace.Run{}, err
+	}
+	var toolsRequested bool
+	result, err := agent.RunWith(runCtx, spec.Prompt, reins.RunOptions{
+		System: r.system, MaxSteps: r.maxSteps,
+		Observe: func(_ context.Context, event reins.Event) {
+			switch event.Kind {
+			case reins.StepStarted:
+				w.progress.step++
+				toolsRequested = false
+			case reins.ToolRequested:
+				toolsRequested = true
+			case reins.StepFinished:
+				// A final answer and the step limit both take precedence.
+				if r.budget == nil || !toolsRequested || event.Status != trace.Succeeded || w.progress.step >= r.maxSteps {
+					return
+				}
+				if reason := r.budget.stop(); reason != nil {
+					abort(reason)
+				}
+			}
+		},
+	})
+	// A sandbox abort must not cancel other samples or lose its cause.
+	if cause := context.Cause(runCtx); cause != nil && !errors.Is(err, cause) {
+		err = errors.Join(err, cause)
+	}
+	return result.Trace, err
 }
 
 // collect reruns both checks against the final files, even if the agent

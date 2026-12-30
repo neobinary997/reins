@@ -24,14 +24,23 @@ go build -o "$out/codingbench" ./cmd/codingbench
 ```sh
 out=$(mktemp -d)
 go build -o "$out/codingbench" ./cmd/codingbench
-# Set DASHSCOPE_BASE_URL and DASHSCOPE_API_KEY in the environment before running.
-"$out/codingbench" run -live -config benchmarks/coding/configs/deepseek.json -out "$out/live.json"
+# Set the endpoint, credentials and an approved token threshold first.
+"$out/codingbench" run -live -max-tokens "${MAX_TOKENS:?set a batch token threshold}" -config benchmarks/coding/configs/deepseek.json -out "$out/live.json"
 "$out/codingbench" summary "$out/live.json"
 ```
 
-**只有同时指定 `-live` 和 `model` 才允许外部调用，可能产生费用。** 题面、[系统提示](live.go)、工具定义和工具反馈会发给模型，包括模型读取的历史源码和公开测试诊断。请先确认可以发送这些内容。模型看不到参考答案、回归补丁或独立验收结果。Git 和 Docker 子进程不继承这两个环境变量。
+**实测可能产生费用。** `model` 配置现在要求同时指定 `-live` 和 `-max-tokens N`，且 `parallelism` 为 1。预设模型禁用这两个选项。题面、[系统提示](live.go)、工具定义和工具反馈会发给模型，包括模型读取的历史源码和公开测试诊断。请先确认可以发送这些内容。模型看不到参考答案、回归补丁或独立验收结果。Git 和 Docker 子进程不会继承上述密钥和地址。
 
 [真实模型配置](configs/deepseek.json)默认串行一轮。每题最多 20 步、5 分钟，三题合计最多 60 次模型调用，适配器不自动重试。实际 Token 用量取决于各轮上下文和生成内容，步数限制无法保证费用上限。模型请求失败时保留未知结论，有 HTTP 状态时显示状态码。重跑会新建批次，离线查看和比较无需密钥。
+
+### 整批用量预算
+
+`N` 是正整数，覆盖所有轮次、题目和尝试的输入加输出 Token。**单次请求可能跨过阈值**，因为收到回复后才知道用量。需要严格控制费用时，先核对服务端额度和停用设置。
+
+- 启动前向 stderr 打印样本数和最多决策数。若 [baselines](baselines) 中有同模型、提示版本、题集、轮次、并发、步数和时限的完整历史记录，会显示其用量，高于阈值时提醒可能提前结束。缺少可用记录时显示 `historical_tokens=unknown`。
+- 每次调用返回后向 stderr 打印累计小计和完整性，达到 80% 时提醒一次。失败尝试也计入。达到阈值记录 `budget_exhausted`，用量缺失、负数或溢出记录 `usage_unknown`。两者都会阻止下一次模型请求。
+- 触发阈值的回复仍然有效。该步工具执行完后，若还需要决策，运行以 `context_canceled` 停止，结论为未知。已正常回答或耗尽步数时仍复测最终文件，步数耗尽仍判失败。剩余样本保留为 `not_started`。中断时先保存部分归档再返回非零，最后一题正常完成且刚好用完预算时返回成功。
+- 归档的 `budget` 保存阈值、两个方向的累计小计和完整性。`diagnostics` 记录预警步骤和预算事件。用 `summary` 查看，`-json` 仍只输出 SDK 统计。预算进入套件版本，比较时必须一致。
 
 ### 首次真实模型基线
 
@@ -48,12 +57,11 @@ go build -o "$out/codingbench" ./cmd/codingbench
 
 52 次请求用量均完整，接口报告输入和输出合计 **702,565 Token**，包含多次发送的历史上下文。此数用于估算复跑规模，实际计费和额度抵扣以服务端记录为准。复跑前请核对配额与费用限制。
 
-[固定归档](baselines/deepseek-v4.1-flash-1017.json)只保留配置和批次报告。下面的第一条命令可直接离线查看。第二条命令用于对比上一步生成的新批次。只比较同轮数和同一套件版本，日常测试[读取固定归档](baseline_test.go)，不会重跑或覆盖基线。
+[固定归档](baselines/deepseek-v4.1-flash-1017.json)只保留配置和批次报告，可直接离线查看。它没有整批 Token 预算，供估算规模使用。比较新策略时需取得相同预算的对照。日常测试[读取固定归档](baseline_test.go)，不会重跑或覆盖基线。
 
 ```sh
 base=benchmarks/coding/baselines/deepseek-v4.1-flash-1017.json
 go run ./cmd/codingbench summary "$base"
-go run ./cmd/codingbench compare "$base" "$out/live.json"
 ```
 
 后续的[执行效率实验设计](efficiency.md)说明如何控制整批用量、验证完成提示，并在相同预算下比较两版策略。

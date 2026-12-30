@@ -65,6 +65,7 @@ func (c experimentConfig) options() (batch.Options, error) {
 type experimentArchive struct {
 	Version     int                          `json:"version"`
 	Config      experimentConfig             `json:"config"`
+	Budget      *tokenBudget                 `json:"budget,omitempty"`
 	Batch       batch.Archive                `json:"batch"`
 	Inputs      map[string]*eval.Input       `json:"inputs,omitempty"`
 	Diagnostics map[string]sampleDiagnostics `json:"diagnostics,omitempty"`
@@ -72,8 +73,10 @@ type experimentArchive struct {
 
 // Diagnostics are indexed by Run ID. Old archives have no measurements.
 type sampleDiagnostics struct {
-	Round  int    `json:"round"`
-	CaseID string `json:"caseID"`
+	Round       int    `json:"round"`
+	CaseID      string `json:"caseID"`
+	WarningStep int    `json:"warningStep,omitempty"`
+	BudgetEvent string `json:"budgetEvent,omitempty"`
 	toolDiagnostics
 }
 
@@ -112,6 +115,7 @@ func loadExperiment(path string) (batch.Result, error) {
 }
 
 func (a *experimentArchive) load(path string) (batch.Result, error) {
+	*a = experimentArchive{}
 	if err := readJSON(path, a); err != nil {
 		return batch.Result{}, err
 	}
@@ -122,8 +126,15 @@ func (a *experimentArchive) load(path string) (batch.Result, error) {
 	if err != nil {
 		return batch.Result{}, err
 	}
+	var limit int64
+	if a.Budget != nil {
+		if a.Config.Model == "" || opts.Parallelism != 1 {
+			return batch.Result{}, errors.New("unexpected token budget for configuration")
+		}
+		limit = a.Budget.MaxTokens
+	}
 	if a.Batch.Variant != opts.Variant || a.Batch.Repeats != opts.Repeats ||
-		a.Batch.SuiteRevision != codingRevision(a.Config.MaxSteps, opts.Timeout) {
+		a.Batch.SuiteRevision != codingRevision(a.Config.MaxSteps, opts.Timeout, limit) {
 		return batch.Result{}, errors.New("archive configuration does not match batch")
 	}
 	for _, c := range a.Batch.Cases {
@@ -137,19 +148,15 @@ func (a *experimentArchive) load(path string) (batch.Result, error) {
 	}
 	// Optional diagnostics must belong to this plan. Reports remain the
 	// only source of verdicts, including for interrupted samples.
+	if err := a.validateDiagnostics(result.Samples); err != nil {
+		return batch.Result{}, err
+	}
+	if a.Inputs == nil {
+		return result, nil
+	}
 	count := 0
-	matched := 0
 	for _, s := range result.Samples {
 		if s.RunID == "" {
-			continue
-		}
-		if d, ok := a.Diagnostics[s.RunID]; ok {
-			if !d.matches(s) {
-				return batch.Result{}, fmt.Errorf("invalid diagnostics for run %q", s.RunID)
-			}
-			matched++
-		}
-		if a.Inputs == nil {
 			continue
 		}
 		in := a.Inputs[s.RunID]
@@ -164,10 +171,48 @@ func (a *experimentArchive) load(path string) (batch.Result, error) {
 	if count != len(a.Inputs) {
 		return batch.Result{}, errors.New("unexpected inputs outside the batch")
 	}
-	if matched != len(a.Diagnostics) {
-		return batch.Result{}, errors.New("unexpected diagnostics outside the batch")
-	}
 	return result, nil
+}
+
+func (a experimentArchive) validateDiagnostics(samples []batch.SampleResult) error {
+	matched := 0
+	var warned, stopped bool
+	for _, s := range samples {
+		if s.RunID == "" {
+			continue
+		}
+		d, ok := a.Diagnostics[s.RunID]
+		if !ok && a.Budget == nil {
+			continue
+		}
+		if !d.matches(s) || stopped {
+			return fmt.Errorf("invalid diagnostics for run %q", s.RunID)
+		}
+		matched++
+		if d.WarningStep != 0 {
+			if a.Budget == nil || warned || d.WarningStep < 1 || d.WarningStep > a.Config.MaxSteps ||
+				(s.Report != nil && d.WarningStep > s.Report.Summary.Steps) {
+				return errors.New("invalid budget warning")
+			}
+			warned = true
+		}
+		if d.BudgetEvent != "" {
+			if a.Budget == nil || a.Budget.stop() == nil || d.BudgetEvent != a.Budget.stop().Error() {
+				return errors.New("invalid budget event")
+			}
+			stopped = true
+		}
+	}
+	if matched != len(a.Diagnostics) {
+		return errors.New("unexpected diagnostics outside the batch")
+	}
+	if a.Budget != nil && (a.Budget.stop() != nil) != stopped {
+		return errors.New("missing budget event")
+	}
+	if a.Budget != nil && !a.Budget.matchesReports(samples) {
+		return errors.New("token budget does not match reports")
+	}
+	return nil
 }
 
 // Publish a complete private file without replacing another run's archive,

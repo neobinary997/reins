@@ -83,6 +83,7 @@ result, err := restarted.Resume(ctx, id, reins.Approve, opts)
 
 ### 恢复条件
 
+- 由同一 SDK 版本保存和恢复检查点。升级时如何处理仍在等待审批的运行，见[检查点兼容性](execution.md#检查点)。
 - 使用同一份存储。模型名称、工具注册顺序、名称、描述、参数定义原始字节和 `Revision` 必须相同。SDK 无法比较函数实现、服务地址和外部资源版本。应用可用 `Revision` 明确绑定工具实现、租户环境和策略版本。
 - 重新提供回调和新的上下文。原运行设置过 `CheckTool` 时，恢复必须再次提供。原有 `System`、`MaxSteps` 和 `Metadata` 自动恢复，显式指定时必须一致。`History` 留空。流式输出只交付后续新片段。
 - 直接运行用 `Agent.Resume`。托管会话用原 `Session.Resume`，或在新进程创建空 Session 后调用 `Session.Resume`。会话的既有轮次和 Run ID 会恢复。暂停期间旧轮次可读，同一会话发起新请求返回 `reins.ErrSessionPaused`。跨进程交接后只使用接手的会话，旧进程内的 Session 不会自动同步。参见[会话续接测试](../session_checkpoint_test.go)。

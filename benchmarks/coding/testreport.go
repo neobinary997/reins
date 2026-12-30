@@ -9,6 +9,7 @@ import (
 )
 
 type testReport struct {
+	Exit     int
 	Raw      []byte
 	Outcome  string
 	Feedback string
@@ -91,7 +92,7 @@ func parseTestReport(raw []byte, exit int, pkg, required string) (testReport, er
 			return testReport{}, invalid
 		}
 	}
-	report := testReport{Raw: bytes.Clone(raw)}
+	report := testReport{Exit: exit, Raw: bytes.Clone(raw)}
 	switch {
 	case terminal.FailedBuild != "":
 		if len(tests) != 0 {

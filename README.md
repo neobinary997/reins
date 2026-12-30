@@ -139,7 +139,8 @@ TestCompatibility pass fail
 可选的 `integrations` 模块需要 Go 1.26+。在应用项目中运行以下命令，将两个模块都安装到 v0.2.0。
 
 ```sh
-go get github.com/neobinary997/reins@v0.2.0 github.com/neobinary997/reins/integrations@v0.2.0
+go get github.com/neobinary997/reins@v0.2.0 
+go get github.com/neobinary997/reins/integrations@v0.2.0
 ```
 
 | 用途 | 调用方式 | 示例与指南 |

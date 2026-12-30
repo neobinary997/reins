@@ -191,9 +191,6 @@ func (x *Execution) invokeTool(ctx context.Context, call model.ToolCall, record 
 		toolCtx, closeProgress = x.ToolContext(ctx, record.StepID, call)
 	}
 	content, err := x.Tools[call.Name](toolCtx, slices.Clone(call.Arguments))
-	if closeProgress != nil {
-		closeProgress()
-	}
 	record.EndedAt = time.Now()
 	switch {
 	case err == nil:
@@ -203,6 +200,10 @@ func (x *Execution) invokeTool(ctx context.Context, call model.ToolCall, record 
 		record.ResultSource = "loop"
 	default:
 		record.Status, record.ErrorKind = trace.Failed, "tool_error"
+	}
+	// A slow progress listener must not change a confirmed outcome.
+	if closeProgress != nil {
+		closeProgress()
 	}
 	return toolOutcome{content, err}
 }

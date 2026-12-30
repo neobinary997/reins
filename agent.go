@@ -191,6 +191,10 @@ func (a *Agent) run(ctx context.Context, input string, opts RunOptions, session 
 }
 
 func (a *Agent) drive(ctx context.Context, x *loop.Execution, opts RunOptions, session *Session, input string, decision Decision) (Result, error) {
+	// A nested run must not report through its caller's active tool.
+	if ctx.Value(progressKey{}) != nil {
+		ctx = context.WithValue(ctx, progressKey{}, struct{}{})
+	}
 	x.Model, x.Definitions, x.Tools = a.model, a.definitions, a.tools
 	x.CheckTool, x.Observe, x.Capture = opts.CheckTool, opts.Observe, opts.Capture
 	x.PauseAfterStep = opts.PauseAfterStep

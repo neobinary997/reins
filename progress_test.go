@@ -110,3 +110,37 @@ func TestToolProgress(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedToolProgress(t *testing.T) {
+	for _, listen := range []bool{true, false} {
+		var outer, inner []string
+		newAgent := func(execute func(context.Context, json.RawMessage) (string, error)) *reins.Agent {
+			a, err := reins.New(reins.Model{Name: "script", Generate: func(context.Context, reins.Request) (reins.Reply, error) {
+				return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{{ID: "one", Name: "run", Arguments: json.RawMessage("{}")}}}, nil
+			}}, reins.Tool{Definition: reins.ToolDefinition{Name: "run"}, Execute: execute})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return a
+		}
+		child := newAgent(func(ctx context.Context, _ json.RawMessage) (string, error) {
+			reins.ReportToolProgress(ctx, "private child")
+			return "", nil
+		})
+		parent := newAgent(func(ctx context.Context, _ json.RawMessage) (string, error) {
+			opts := reins.RunOptions{MaxSteps: 1}
+			if listen {
+				opts.OnToolProgress = func(_ context.Context, p reins.ToolProgress) { inner = append(inner, p.Text) }
+			}
+			if _, err := child.RunWith(ctx, "child", opts); err != nil {
+				t.Fatal(err)
+			}
+			reins.ReportToolProgress(ctx, "parent")
+			return "", nil
+		})
+		_, err := parent.RunWith(context.Background(), "parent", reins.RunOptions{MaxSteps: 1, OnToolProgress: func(_ context.Context, p reins.ToolProgress) { outer = append(outer, p.Text) }})
+		if err != nil || strings.Join(outer, ",") != "parent" || listen != (strings.Join(inner, ",") == "private child") {
+			t.Fatalf("listen=%v outer=%v inner=%v err=%v", listen, outer, inner, err)
+		}
+	}
+}

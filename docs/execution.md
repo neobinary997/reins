@@ -22,6 +22,12 @@
 
 检查和启动通知按请求顺序发出。检查下一项时前面的工具可能仍在运行。达到上限、遇到名单外工具或需要暂停时，先收齐前一组结果。已经启动的工具必须协作退出，SDK 会等待它们返回。完成事件和历史按请求顺序交付，实际完成时间见 Trace。参见[并行与中断测试](../internal/loop/parallel_test.go)。
 
+### 工具进度
+
+`ToolRequested` 表示模型已经请求，`ToolStarting` 时仍可能取消。工具可在进入函数时调用 `reins.ReportToolProgress(ctx, "开始查询")`，随后按需发送部分输出。应用在 `RunOptions.OnToolProgress` 接收 Run、Step、调用 ID、工具名和文本。该通知来自已启动的工具。未上报进度时，实际启动看 Trace 的 `StartedAt`，结束看 `ToolFinished`。参见[进度示例](../progress_test.go)。
+
+只在执行期间使用工具收到的上下文上报。未订阅、空文本、取消后或返回后的上报会被忽略。进度和 Observe 在同一次执行中串行、同步交付，慢回调会阻塞工具，不要在回调里等待工具结束或递归上报。与其他业务回调共享状态时仍需同步。正文由应用自行脱敏，进度不进入 Trace 或会话，最终结果由工具返回。
+
 ### 用结构体声明参数
 
 [两个可运行示例](../typed_tool_test.go)展示了 `reins.NewTool(name, description, func(context.Context, T) (string, error) {...})`。它生成 Schema 并返回普通 `Tool` 和构造错误。T 为扁平结构体，所有字段必须导出，类型限内置 `string`、`bool`、`int`、`float64`。用 `description` 标签说明字段，`json` 标签指定名称，缺省用 Go 字段名。默认必填，`omitempty` 表示可省略，省略时取零值。嵌入、同名、忽略字段和其他标签选项会导致构造失败。

@@ -185,7 +185,15 @@ func (x *Execution) invokeTool(ctx context.Context, call model.ToolCall, record 
 	}
 	record.StartedAt = time.Now()
 	record.ResultSource = "tool"
-	content, err := x.Tools[call.Name](ctx, slices.Clone(call.Arguments))
+	toolCtx := ctx
+	var closeProgress func()
+	if x.ToolContext != nil {
+		toolCtx, closeProgress = x.ToolContext(ctx, record.StepID, call)
+	}
+	content, err := x.Tools[call.Name](toolCtx, slices.Clone(call.Arguments))
+	if closeProgress != nil {
+		closeProgress()
+	}
 	record.EndedAt = time.Now()
 	switch {
 	case err == nil:

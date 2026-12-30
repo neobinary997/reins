@@ -119,6 +119,9 @@ type RunOptions struct {
 	Revision string
 	// Observe receives events synchronously in run order, even during shutdown.
 	Observe func(context.Context, Event)
+	// OnToolProgress receives explicit partial output synchronously, serialized
+	// with Observe and other progress callbacks for this run.
+	OnToolProgress func(context.Context, ToolProgress)
 	// OnTextDelta receives raw text synchronously, including text before tool
 	// calls. If the adapter emits nothing, a successful step delivers its text
 	// once. Only Result.Messages and Result.Output contain accepted replies.
@@ -184,6 +187,9 @@ func (a *Agent) drive(ctx context.Context, x *loop.Execution, opts RunOptions, s
 	x.Model, x.Definitions, x.Tools = a.model, a.definitions, a.tools
 	x.CheckTool, x.Observe, x.Capture = opts.CheckTool, opts.Observe, opts.Capture
 	x.PauseAfterStep = opts.PauseAfterStep
+	if opts.OnToolProgress != nil {
+		installProgress(x, opts)
+	}
 	x.RejectionReason = opts.RejectionReason
 	x.ToolParallelism, x.ParallelTools = opts.ToolParallelism, opts.ParallelTools
 	var pause *Pause

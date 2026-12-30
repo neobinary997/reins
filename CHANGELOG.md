@@ -1,5 +1,12 @@
 # Reins 更新日志
 
+## v0.3.0 开发中（未发布）
+
+- `Agent.RestoreSession` 从已提交的轮次恢复会话。`Resume` 支持 `reins.Cancel` 结束暂停的运行。人工和策略拒绝可通过 `RejectionReason` 说明理由，正文会进入会话。
+- `NewTool` 从扁平结构体生成参数定义并校验输入。可选启用[有限并行和工具进度](docs/execution.md#有限并行)，默认仍串行。
+- [运行中插话](docs/execution.md#运行中插话)在批次间交付，后续任务由应用排队。`PrepareMessages` 可按步处理模型输入副本，不改已提交历史。
+- 根模块保持 Go 1.22 和标准库依赖。升级时用具名字段构造 `RunOptions`。Trace v1 增加终态 `preparation_error`，使用新准备策略时请同步更新可选导出器。升级前先按[兼容性约定](docs/execution.md#检查点)处理旧检查点。
+
 ## v0.2.0 · 2026-12-30
 
 [发布说明与升级步骤](docs/releases/v0.2.0.md) · [GitHub Release](https://github.com/neobinary997/reins/releases/tag/v0.2.0)

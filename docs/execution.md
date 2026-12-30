@@ -73,6 +73,11 @@ if err != nil {
 | `MaxSteps` | 零值使用 20，正整数指定上限，负值在启动前报错。最后一步给出最终答复则正常结束。若请求工具，仍可等待审批，整批处理完后以 `trace.StepLimit` 停止且 Go 错误为 nil |
 | `System` | 每轮通过 `Request.System` 传给模型，不追加到历史 |
 | `History` | 直接调用 `agent.RunWith` 时传入以往的消息。使用 Session 时留空 |
+| `PrepareMessages` | 可选的[逐步消息准备](#模型输入的采集边界)，保留完整历史 |
+| `Steering` | 每个 Run 独占的[插话队列](#运行中插话)，可在等待审批时追加 |
+| `ParallelTools`、`ToolParallelism` | 独立工具名单和[并发上限](#有限并行)，默认串行 |
+| `OnToolProgress` | 同步接收工具主动发送的[进度](#工具进度)，不写入历史 |
+| `RejectionReason` | 可选的[拒绝说明](checkpoints.md#可选的拒绝理由)，会发给模型 |
 | `CheckTool` | 对已注册且参数为合法 JSON 的请求，按顺序传入独立副本。缺省放行。`false, nil` 拒绝该调用，模型可继续处理。配置检查点后可直接返回 `reins.ErrApprovalRequired` 请求审批。其余错误以 `trace.CheckError` 停止。工具负责校验参数语义 |
 | `Checkpoints` | 可选的[检查点存储](checkpoints.md)，接收原始上下文，支持工具审批前暂停和跨进程恢复 |
 | `PauseAfterStep` | 设为 `true` 时必须提供 `Checkpoints`，否则启动前报错。本段执行完成工具批次且仍有下一步预算时暂停 |

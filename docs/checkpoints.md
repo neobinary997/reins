@@ -80,6 +80,22 @@ result, err := restarted.Resume(ctx, id, reins.Approve, opts)
 
 决定只作用于这一个检查点。每次恢复都要重新检查 `err` 与 `result.Pause`。同一批后面的请求可能再次暂停并返回新 ID。审批策略可能被调用多次，应保持无副作用。人工拒绝不会禁止模型提出新请求，新请求仍会经过策略。
 
+### 可选的拒绝理由
+
+默认拒绝结果为 `ErrorKind: "rejected"`、空正文。通过 `RunOptions.RejectionReason` 可按调用返回给模型看的说明，`manual` 仅在本次人工拒绝时为真。同步策略拒绝时也会调用，检查失败、终止、未执行时不会调用。应用应先告知用户，正文会进入工具结果、会话、后续检查点和模型请求，即使步数已用完也会保留。默认 Trace 和事件不含理由，显式采集模型输入时注意脱敏。
+
+```go
+opts.RejectionReason = func(_ context.Context, call reins.ToolCall, manual bool) string {
+    if manual && call.ID == pending.Call.ID {
+        return "只补测试"
+    }
+    return ""
+}
+result, err := restarted.Resume(ctx, id, reins.Reject, opts)
+```
+
+回调只对当前执行段有效。新检查点需重新绑定决定和说明。参见[策略拒绝和请求验证](../rejection_test.go)。
+
 需要在完整步骤后交接时，设置 `PauseAfterStep: true` 并提供 `Checkpoints`，缺少存储会在启动前报错。此选项仅作用于当前一段执行，恢复时可关闭。
 
 **步骤交接看整批请求是否已配对、是否还有下一步预算。** 工具被拒绝或返回普通执行错误时，模型仍可在下一步处理结果，因此也能交接。最终答复、步数耗尽、取消或导致 Run 终止的错误不会触发步骤交接。最后一步仍可在执行工具前等待审批，恢复并处理完整批后以 `trace.StepLimit` 停止。参见[最后一步审批](../checkpoint_test.go)和[步骤交接测试](../session_checkpoint_test.go)。

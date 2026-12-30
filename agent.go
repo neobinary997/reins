@@ -101,6 +101,10 @@ type RunOptions struct {
 	// the call. Return ErrApprovalRequired to request human approval.
 	// Other errors stop the run without executing the call.
 	CheckTool func(context.Context, ToolCall) (bool, error)
+	// RejectionReason optionally supplies model-visible text for a denied
+	// call. Manual is true only for a human Reject decision. The returned
+	// text becomes part of the conversation, including future model inputs.
+	RejectionReason func(ctx context.Context, call ToolCall, manual bool) string
 	// Checkpoints enables durable pauses. The store receives raw content.
 	Checkpoints CheckpointStore
 	// PauseAfterStep saves after a tool batch if another decision remains.
@@ -171,6 +175,7 @@ func (a *Agent) drive(ctx context.Context, x *loop.Execution, opts RunOptions, s
 	x.Model, x.Definitions, x.Tools = a.model, a.definitions, a.tools
 	x.CheckTool, x.Observe, x.Capture = opts.CheckTool, opts.Observe, opts.Capture
 	x.PauseAfterStep = opts.PauseAfterStep
+	x.RejectionReason = opts.RejectionReason
 	var pause *Pause
 	if opts.Checkpoints != nil {
 		x.Save = func(ctx context.Context) error {

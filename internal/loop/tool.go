@@ -68,6 +68,10 @@ func (x *Execution) dispatch(ctx context.Context, calls []model.ToolCall, step *
 				reason = trace.CheckError
 			}
 		}
+		if record.Status == trace.Rejected && x.RejectionReason != nil {
+			call.Arguments = slices.Clone(call.Arguments)
+			value.Content = x.RejectionReason(ctx, call, record.Approval == "rejected")
+		}
 		decision = nil // Never authorize the next request with this decision.
 		x.finishTool(ctx, record, value, reason)
 	}

@@ -20,6 +20,18 @@
 
 将 [`openai.New`](../providers/openai/openai.go) 返回的 `reins.Model` 传给 `reins.New(model, tools...)`。适配器使用标准库，支持 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 的文本和函数工具调用，默认一次返回，可按次开启[流式输出](#流式输出)。应用显式传入配置，适配器不会自行读取环境变量。
 
+在 [README 的完整示例](../README.md#在-go-应用里使用-reins)中导入 `os` 和 `github.com/neobinary997/reins/providers/openai`，将 `model := reins.Model{...}` 替换为以下代码。`openai.New` 只检查配置，调用 `Run` 时才会发送真实请求，可能产生费用。
+
+```go
+model, err := openai.New(openai.Config{
+	APIKey: os.Getenv("OPENAI_API_KEY"),
+	Model:  os.Getenv("OPENAI_MODEL"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+```
+
 | `openai.Config` 字段 | 用法 |
 | --- | --- |
 | `Model`、`APIKey` | 必填。选择能处理任务所需工具的模型。密钥只发给配置的服务，避免打印配置 |
@@ -54,7 +66,22 @@
 
 ## 流式输出
 
-在 Agent 或 Session 的 `RunWith` 上设置 [`RunOptions.OnTextDelta`](../README.md#流式输出)。若要在 `Resume` 后继续接收预览，恢复时重新提供回调，已交付的片段不会重发。回调收到当前上下文和 `reins.TextDelta{RunID, StepID, Text}`。它在 `ModelStarting` 之后、`AttemptReported` 和 `ModelFinished` 之前按顺序同步执行。慢回调会延迟读取后续数据，取消运行时也需要回调配合返回。
+在 Agent 或 Session 的 `RunWith` 上设置 `RunOptions.OnTextDelta`。在 [README 的完整示例](../README.md#在-go-应用里使用-reins)中，将调用 `agent.Run` 到打印结果的几行换成下面的代码。预设模型一次交付完整文本，OpenAI 适配器会边接收边交付。也可以运行[离线图书查询示例](../README.md#流式输出)体验分段输出。
+
+```go
+result, err := agent.RunWith(ctx, "怎么运行测试？", reins.RunOptions{
+	OnTextDelta: func(_ context.Context, d reins.TextDelta) {
+		fmt.Print(d.Text)
+	},
+})
+fmt.Println()
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
+```
+
+若要在 `Resume` 后继续接收预览，恢复时重新提供回调，已交付的片段不会重发。回调收到当前上下文和 `reins.TextDelta{RunID, StepID, Text}`。它在 `ModelStarting` 之后、`AttemptReported` 和 `ModelFinished` 之前按顺序同步执行。慢回调会延迟读取后续数据，取消运行时也需要回调配合返回。
 
 - **界面展示**　按 `RunID` 和 `StepID` 追加非空文本。每步可能先有正文，再请求工具。片段边界由模型提供，不保证与 Token 一一对应。回调不包含工具参数或推理字段，正文不写入 `Observe` 或默认 Trace。
 - **确认与中断**　以 `Result.Messages` 中的完整回复为准，最终答复见 `Result.Output`。断流、取消或校验失败时，界面应清掉或标明未确认的预览，不能将它追加到历史。若取消与完整回复同时到达，沿用[中断规则](design.md#历史追加与中断)。

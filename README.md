@@ -1,7 +1,7 @@
 <h1 align="center"><img src="docs/assets/reins.png" width="96" height="96" alt="马头和缰绳组成的字母 R"><br>Reins</h1>
 
 <p align="center"><strong>Run agents in Go. Trace each step. Catch regressions.</strong></p>
-<p align="center"><a href="go.mod">Go 1.22+</a> · 根模块仅依赖标准库 · <a href="docs/releases/v0.1.0.md">v0.1.0</a> · <a href="LICENSE">Apache-2.0</a></p>
+<p align="center"><a href="go.mod">Go 1.22+</a> · 根模块仅依赖标准库 · <a href="docs/releases/v0.2.0.md">v0.2.0</a> · <a href="LICENSE">Apache-2.0</a></p>
 
 **Reins 是一个可嵌入 Go 应用的 Agent Harness SDK。** 你提供模型和工具，Reins 负责多轮调用、执行控制和会话历史。保存执行轨迹（Trace）和测试报告等证据后，你可以离线复查结果，逐个比较新版 Agent 在哪些任务上有改善，在哪些任务上出现了回归。
 
@@ -26,14 +26,14 @@ go run ./examples/coding
 
 [保存归档并离线比较](examples/coding/README.md#离线比较两份实验) · [在 CI 中拦截回归](examples/coding/README.md#用退出码拦截回归)
 
-可选的 [v0.2.0 集成模块](docs/releases/v0.2.0.md)（源码可用，Go 1.26+）能把同一份归档导出到 [OpenTelemetry Collector](docs/integrations/opentelemetry.md)，或在 [Langfuse](docs/integrations/langfuse.md) 对比调用树、检查分和任务分。[查看 CSV 实验对比截图](docs/integrations/evidence/csv.png)
+可选的 [v0.2.0 集成模块](docs/releases/v0.2.0.md#安装发布版本)（Go 1.26+）能把同一份归档导出到 [OpenTelemetry Collector](docs/integrations/opentelemetry.md)，或在 [Langfuse](docs/integrations/langfuse.md) 对比调用树、检查分和任务分。[查看 CSV 实验对比截图](docs/integrations/evidence/csv.png)
 
 ## 在 Go 应用里使用 Reins
 
-在已有 Go 模块中安装 Reins，或[使用本地源码](docs/releases/v0.1.0.md#使用本地源码)。
+在已有 Go 模块中安装 Reins，或[使用本地源码](docs/releases/v0.2.0.md#使用源码)。
 
 ```sh
-go get github.com/neobinary997/reins
+go get github.com/neobinary997/reins@v0.2.0
 ```
 
 将模型和工具传给 `reins.New`，得到可复用的 Agent。通过 `ctx` 控制取消和超时。

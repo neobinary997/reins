@@ -44,11 +44,13 @@ go run ./examples/coding
 go mod init example.com/reins-demo
 ```
 
-**安装 v0.1.0**。访问私有仓库时，请先配置 Git 凭据，并将模块路径加入 `GOPRIVATE`。已设置本地替换的项目请按[迁移步骤](docs/releases/v0.1.0.md#从本地源码切换到发布版本)移除替换。
+在项目目录中直接安装 Reins。
 
 ```sh
-go get github.com/neobinary997/reins@v0.1.0
+go get github.com/neobinary997/reins
 ```
+
+要指定版本，可运行 `go get github.com/neobinary997/reins@v0.1.0`。已设置本地 `replace` 的项目请按[迁移步骤](docs/releases/v0.1.0.md#从本地源码切换到发布版本)移除替换。
 
 **从本地源码试用**。若要直接使用本地工作区，可跳过上面的安装命令，将 `/path/to/reins` 换成本仓库的绝对路径。`v0.0.0` 只作本地占位。
 

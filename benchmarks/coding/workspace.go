@@ -96,16 +96,23 @@ func (w *workspace) materialize(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := w.writeFiles(ctx, dir); err != nil {
+		return "", errors.Join(err, os.RemoveAll(dir))
+	}
+	return dir, nil
+}
+
+func (w *workspace) writeFiles(ctx context.Context, dir string) error {
 	for name, content := range w.files {
 		if err := ctx.Err(); err != nil {
-			return "", errors.Join(err, os.RemoveAll(dir))
+			return err
 		}
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		if err := writeNewFile(path, content); err != nil {
-			return "", errors.Join(err, os.RemoveAll(dir))
+			return err
 		}
 	}
-	return dir, nil
+	return nil
 }
 
 func writeNewFile(path, content string) error {

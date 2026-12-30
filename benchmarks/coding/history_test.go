@@ -37,15 +37,26 @@ func command(t *testing.T, dir string, input []byte, name string, args ...string
 }
 
 func TestHistoricalTasks(t *testing.T) {
+	if os.Getenv("REINS_TEST_HISTORY") != "1" {
+		t.Skip("requires the pinned Git history")
+	}
+	verifyTasks(t, false)
+}
+
+func TestDockerHistoricalTasks(t *testing.T) {
+	if os.Getenv("REINS_TEST_DOCKER") != "1" {
+		t.Skip("requires Docker and the pinned Git history")
+	}
+	verifyTasks(t, true)
+}
+
+func verifyTasks(t *testing.T, docker bool) {
 	tasks, err := loadTasks("testdata")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, spec := range tasks {
 		t.Run(spec.ID, func(t *testing.T) {
-			if os.Getenv("REINS_TEST_HISTORY") != "1" {
-				t.Skip("set REINS_TEST_HISTORY=1 in a checkout with the pinned Git history")
-			}
 			t.Setenv("GOWORK", "off")
 			t.Setenv("GOPROXY", "off")
 			t.Setenv("GOTOOLCHAIN", "local")
@@ -57,20 +68,16 @@ func TestHistoricalTasks(t *testing.T) {
 				t.Fatal(err)
 			}
 			dir := filepath.Join("testdata", spec.ID)
-			files, err := os.ReadDir(filepath.Join(dir, "acceptance"))
-			if err != nil {
-				t.Fatal(err)
-			}
 			for _, variant := range []string{"original", "reference", "regression"} {
 				t.Run(variant, func(t *testing.T) {
-					verify(t, dir, spec, w, variant, files)
+					verify(t, dir, spec, w, variant, docker)
 				})
 			}
 		})
 	}
 }
 
-func verify(t *testing.T, dir string, spec task, w *workspace, variant string, files []os.DirEntry) {
+func verify(t *testing.T, dir string, spec task, w *workspace, variant string, docker bool) {
 	work, err := w.materialize(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -92,25 +99,42 @@ func verify(t *testing.T, dir string, spec task, w *workspace, variant string, f
 	case "regression":
 		apply(t, work, filepath.Join(dir, "regression.patch"))
 	}
+	if docker {
+		// The trusted patches only change existing files. Rebuild this
+		// variant's in-memory snapshot before either isolated run.
+		candidate := &workspace{pkg: spec.Package, files: make(map[string]string)}
+		for name := range w.files {
+			candidate.files[name] = string(read(t, filepath.Join(work, name)))
+		}
+		checkDocker(t, dir, spec, candidate, variant != "reference")
+		return
+	}
 	check(t, work, spec.Package, spec.PublicTest, "", false)
-	installAcceptance(t, dir, work, spec.Package, files)
+	if err := installAcceptance(context.Background(), dir, work, spec.Package); err != nil {
+		t.Fatal(err)
+	}
 	check(t, work, spec.Package, spec.AcceptanceTest, spec.Failure, variant != "reference")
 }
 
-func installAcceptance(t *testing.T, dir, work, pkg string, files []os.DirEntry) {
-	for _, file := range files {
-		path := filepath.Join(dir, "acceptance", file.Name())
-		switch {
-		case strings.HasSuffix(path, ".patch"):
-			apply(t, work, path)
-		case strings.HasSuffix(path, "_test.go"):
-			if err := os.WriteFile(filepath.Join(work, pkg, file.Name()), read(t, path), 0644); err != nil {
-				t.Fatal(err)
-			}
-		default:
-			t.Fatalf("unknown acceptance file %s", path)
-		}
+func checkDocker(t *testing.T, dir string, spec task, w *workspace, wantFail bool) {
+	ctx := context.Background()
+	public, err := w.publicTests(ctx, spec.PublicTest, "")
+	if err != nil || public.Outcome != "pass" {
+		t.Fatalf("public tests: %v, %s", err, public.Feedback)
 	}
+	t.Logf("public: %s", public.Outcome)
+	acceptance, err := w.acceptanceTests(ctx, spec, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wantFail {
+		if acceptance.Outcome != "fail" || !strings.Contains(acceptance.Feedback, spec.Failure) {
+			t.Fatalf("did not reproduce %q: %s", spec.Failure, acceptance.Feedback)
+		}
+	} else if acceptance.Outcome != "pass" {
+		t.Fatalf("reference: %s", acceptance.Feedback)
+	}
+	t.Logf("acceptance: %s (expected)", acceptance.Outcome)
 }
 
 func apply(t *testing.T, work, path string) {

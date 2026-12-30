@@ -278,3 +278,7 @@ bash scripts/check-offline.sh
 ## 名字与标志
 
 Reins 意为“缰绳”。[标志](docs/assets/reins.png)用马头的轮廓勾出字母 **R**，青绿色的缰绳绕回字母中间，呼应 Agent 的执行循环。
+
+## 许可证
+
+Reins 采用 [Apache License 2.0](LICENSE)（`Apache-2.0`）。

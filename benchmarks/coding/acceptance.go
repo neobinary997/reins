@@ -28,10 +28,7 @@ func installAcceptance(ctx context.Context, dir, work, pkg string) error {
 		}
 		switch {
 		case strings.HasSuffix(path, ".patch"):
-			cmd := exec.CommandContext(ctx, "git", "apply", "--unidiff-zero", "-")
-			cmd.Dir = work
-			cmd.Stdin = strings.NewReader(string(data))
-			if err := cmd.Run(); err != nil {
+			if err := applyPatch(ctx, work, data); err != nil {
 				return fmt.Errorf("install acceptance patch: %w", err)
 			}
 		case strings.HasSuffix(path, "_test.go"):
@@ -43,4 +40,15 @@ func installAcceptance(ctx context.Context, dir, work, pkg string) error {
 		}
 	}
 	return nil
+}
+
+func applyPatch(ctx context.Context, work string, data []byte) error {
+	cmd := exec.CommandContext(ctx, "git", "apply", "--unidiff-zero", "-")
+	cmd.Dir = work
+	cmd.Stdin = strings.NewReader(string(data))
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }

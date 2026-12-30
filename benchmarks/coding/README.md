@@ -10,7 +10,7 @@
 REINS_TEST_DOCKER=1 go test -count=1 -timeout=12m -v -run '^TestDockerCodingBatch$' ./benchmarks/coding
 ```
 
-[批量验收](runner_docker_test.go)分别以参考修复和不完整修复作为预设模型的答案。每个样本从有缺陷的父版本开始。模型通过 `read_file` 核对原文，用 `edit_file` 修改工作区，再调用 `run_tests`。两批各跑三题，每批最多两个样本同时执行。每次运行另起两个容器复测最终代码，共使用 18 个容器。
+[批量验收](runner_docker_test.go)分别以参考修复和不完整修复作为[预设模型](scripted.go)的答案。每个样本从有缺陷的父版本开始。准备阶段在独立临时副本中读取参考修复或应用回归补丁，生成编辑计划后删除副本。模型通过 `read_file` 核对原文，用 `edit_file` 修改工作区，再调用 `run_tests`。两批各跑三题，每批最多两个样本同时执行。每次运行另起两个容器复测最终代码，共使用 18 个容器。
 
 | 批次 | 正常结束 | 最终公开测试通过 | 独立验收通过 | 任务通过 |
 | --- | ---: | ---: | ---: | ---: |

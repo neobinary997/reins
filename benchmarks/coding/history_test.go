@@ -77,7 +77,7 @@ func verifyTasks(t *testing.T, docker bool) {
 	}
 }
 
-func variantDir(t *testing.T, dir string, spec task, w *workspace, variant string) string {
+func variantDir(t *testing.T, spec task, w *workspace, variant string) string {
 	t.Helper()
 	work, err := w.materialize(context.Background())
 	if err != nil {
@@ -88,23 +88,14 @@ func variantDir(t *testing.T, dir string, spec task, w *workspace, variant strin
 			t.Error(err)
 		}
 	})
-	switch variant {
-	case "reference":
-		for _, name := range spec.ReferenceFiles {
-			path := filepath.Join(spec.Package, name)
-			data := command(t, "../..", nil, "git", "show", spec.Fix+":"+filepath.ToSlash(path))
-			if err := os.WriteFile(filepath.Join(work, path), data, 0644); err != nil {
-				t.Fatal(err)
-			}
-		}
-	case "regression":
-		apply(t, work, filepath.Join(dir, "regression.patch"))
+	if err := applyVariant(context.Background(), "../..", work, spec, variant); err != nil {
+		t.Fatal(err)
 	}
 	return work
 }
 
 func verify(t *testing.T, dir string, spec task, w *workspace, variant string, docker bool) {
-	work := variantDir(t, dir, spec, w, variant)
+	work := variantDir(t, spec, w, variant)
 	if docker {
 		// The trusted patches only change existing files. Rebuild this
 		// variant's in-memory snapshot before either isolated run.
@@ -141,11 +132,6 @@ func checkDocker(t *testing.T, dir string, spec task, w *workspace, wantFail boo
 		t.Fatalf("reference: %s", acceptance.Feedback)
 	}
 	t.Logf("acceptance: %s (expected)", acceptance.Outcome)
-}
-
-func apply(t *testing.T, work, path string) {
-	t.Helper()
-	command(t, work, read(t, path), "git", "apply", "--unidiff-zero", "-")
 }
 
 // A nonzero exit alone could mean a broken fixture, compiler error or timeout.

@@ -12,12 +12,6 @@ import (
 	"github.com/neobinary997/reins/trace"
 )
 
-func toolCall(id, name, args string) reins.Reply {
-	return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{
-		{ID: id, Name: name, Arguments: json.RawMessage(args)},
-	}}
-}
-
 func TestDockerRunTests(t *testing.T) {
 	if os.Getenv("REINS_TEST_DOCKER") != "1" {
 		t.Skip("requires the local Docker image")

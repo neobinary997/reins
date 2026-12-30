@@ -13,18 +13,19 @@ import (
 	"github.com/neobinary997/reins/trace"
 )
 
-// newModel is called once per sample and may be called concurrently. Only
-// the case ID is needed to select a scripted response for a historical task.
+// Choose either a known repair or an independent model factory. Only the
+// trusted scripted model needs access to the historical repair.
 type codingRunner struct {
 	repo     string
+	scripted string
 	newModel func(caseID string) reins.Model
 	system   string
 	maxSteps int
 }
 
 func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result, error) {
-	if r.newModel == nil || r.maxSteps < 0 {
-		return batch.Result{}, fmt.Errorf("%w: missing model factory or negative step limit", eval.ErrInvalidInput)
+	if (r.newModel == nil) == (r.scripted == "") || r.maxSteps < 0 {
+		return batch.Result{}, fmt.Errorf("%w: expected one model source and a nonnegative step limit", eval.ErrInvalidInput)
 	}
 	dir := filepath.Join(r.repo, "benchmarks", "coding", "testdata")
 	tasks, err := loadTasks(dir)
@@ -56,7 +57,15 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 		if err != nil {
 			return batch.Environment{}, err
 		}
-		model := r.newModel(spec.ID)
+		var model reins.Model
+		if r.scripted != "" {
+			model, err = scriptedModel(ctx, r.repo, spec, w, r.scripted)
+			if err != nil {
+				return batch.Environment{}, err
+			}
+		} else {
+			model = r.newModel(spec.ID)
+		}
 		return batch.Environment{
 			Run: func(ctx context.Context) (trace.Run, error) {
 				runCtx, abort := context.WithCancelCause(ctx)

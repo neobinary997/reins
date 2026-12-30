@@ -15,6 +15,7 @@ import (
 	"github.com/neobinary997/reins/batch"
 	"github.com/neobinary997/reins/eval"
 	"github.com/neobinary997/reins/integrations/langfuse"
+	"github.com/neobinary997/reins/integrations/otel"
 	"github.com/neobinary997/reins/trace"
 	collector "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	ot "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -85,6 +86,59 @@ func TestBatchReject(t *testing.T) {
 			b := batchFixture(t)
 			change(&b)
 			if _, err := c.ExportBatch(t.Context(), b); err == nil || calls.Load() != 0 {
+				t.Fatal(err, calls.Load())
+			}
+		})
+	}
+}
+
+func TestBatchCheckAliases(t *testing.T) {
+	for _, kind := range []string{"same check", "different check", "check error"} {
+		t.Run(kind, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.URL.Path == "/api/public/scores" {
+					readScore(t, r)
+					accepted(w)
+					return
+				}
+				job(w)
+			}))
+			defer srv.Close()
+			cfg := config(srv.URL)
+			cfg.Aliases = map[string]string{"check": "quality", "other": "quality"}
+			c, err := langfuse.New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := batchFixture(t)
+			a, err := b.Archive()
+			if err != nil {
+				t.Fatal(err)
+			}
+			second := a.Samples[1].Report
+			switch kind {
+			case "different check":
+				a.Cases[1].Required = []string{"other"}
+				second.Results[0].Name = "other"
+			case "check error":
+				second.Results = nil
+				second.Errors = []eval.CheckError{{Name: "other"}}
+			}
+			restored, err := a.Restore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range restored.Samples {
+				restored.Samples[i].Input = b.Samples[i].Input
+			}
+			out, err := c.ExportBatch(t.Context(), restored)
+			if kind == "same check" {
+				if err != nil || out.Sent != 3 || calls.Load() != 7 {
+					t.Fatal(out, err, calls.Load())
+				}
+			} else if !errors.Is(err, otel.ErrInput) || calls.Load() != 0 {
 				t.Fatal(err, calls.Load())
 			}
 		})

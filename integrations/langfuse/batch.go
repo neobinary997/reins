@@ -96,6 +96,7 @@ func (c *Client) plan(r batch.Result) ([]upload, error) {
 	dataset := stable("dataset", c.cfg.ProjectID, a.SuiteRevision)
 	prefix := c.alias("variant", a.Variant) + "-" + stable("batch", a.ID)[:8]
 	seen := map[string]bool{}
+	checkNames := map[string]string{}
 	var jobs []upload
 	for round := 1; round <= a.Repeats; round++ {
 		experiment, err := r.Experiment(round)
@@ -124,7 +125,7 @@ func (c *Client) plan(r batch.Result) ([]upload, error) {
 				seen[id] = true
 				result.Trace.TraceID = id
 			}
-			job, err := c.prepareSample(result, s, specs[item.CaseID], a.SuiteRevision)
+			job, err := c.prepareSample(result, s, specs[item.CaseID], a.SuiteRevision, checkNames)
 			if err != nil {
 				return nil, err
 			}
@@ -141,7 +142,7 @@ func sameReport(a, b *eval.Report) bool {
 	return a.RunID == b.RunID && a.CaseID == b.CaseID && a.Summary == b.Summary && slices.Equal(a.Results, b.Results) && slices.EqualFunc(a.Errors, b.Errors, func(x, y eval.CheckError) bool { return x.Name == y.Name })
 }
 
-func (c *Client) prepareSample(result SampleResult, s batch.SampleResult, spec eval.CaseSpec, revision string) (upload, error) {
+func (c *Client) prepareSample(result SampleResult, s batch.SampleResult, spec eval.CaseSpec, revision string, checkNames map[string]string) (upload, error) {
 	if s.Input == nil {
 		result.Missing = true
 		return upload{sample: result}, nil
@@ -170,7 +171,7 @@ func (c *Client) prepareSample(result SampleResult, s batch.SampleResult, spec e
 		otlp.String("langfuse.observation.output", fmt.Sprintf("redacted: stop=%s task=%s", r.StopReason, s.Outcome)))
 	job := upload{sample: result, request: req}
 	if s.Report != nil {
-		job.scores, err = c.scores(*s.Report, ReportOptions{Run: &r, Case: &spec, Version: revision})
+		job.scores, err = c.scores(*s.Report, ReportOptions{Run: &r, Case: &spec, Version: revision}, checkNames)
 	}
 	return job, err
 }

@@ -57,7 +57,7 @@ return err
 - **独立调用树**　[OTLP 接入](https://langfuse.com/integrations/native/opentelemetry) 路径为 `/api/public/otel/v1/traces`。依次映射 agent、span、generation、span、tool。排队成功后使用 Observations v2 按 Trace ID 查询。毫秒内结束的并列记录在 UI 可能换序，以 reins.number 和原始时间为准。
 - **补分**　只调用 ExportReport。只有磁盘报告时用 `Timestamp: originalEnd` 替代 Run，保存并复用同一结束时间。若还提供 Run，核对 ID、工作量及 Token 汇总，归档时单调时钟丢失，耗时不参与相等判断。报告本身只生成分类分，配置 `Case: &spec` 后按 Experiment.Outcomes 增加已知布尔分。缺失检查不清空旧成绩。不同版本的 ID 不同，名称相同，按回执 ID 区分版本。
 - **接口约束**　[评分接口](https://langfuse.com/docs/evaluation/evaluation-methods/scores-via-sdk) 使用 POST /api/public/scores。每次发送只含一项的数组。202 代表入队，207 只给总数，单项请求保留精确失败范围。重复上传用相同版本、Run、层级、检查名和毫秒级时间戳更新。规则变化时更换版本。诊断、检查异常和必选失败分别保留，理由和原始错误不外发。用 v3/scores 按 ID 或 traceId 核验，布尔值回读为 true 或 false。
-- **实验**　直接调用 `out, err := client.ExportBatch(ctx, result)`。使用冻结计划校验整批，按轮和用例关联，先上传带[实验属性](https://langfuse.com/integrations/native/opentelemetry/experiments)的调用树，再以 SuiteRevision 为评测版本上传成绩。每轮实验名含 Variant 安全名、批次摘要及轮次。只传稳定用例标识和标明 redacted 的停止原因及任务结论。不会创建或同步远端数据集。Archive.Restore 默认没有 Input，应用可按 CaseID、RunID 重新挂回保存的完整 Trace。
+- **实验**　直接调用 `out, err := client.ExportBatch(ctx, result)`。使用冻结计划校验整批。不同检查映射到同一外发名称时，整批在发送前返回 `otel.ErrInput`。同一检查可跨样本和轮次复用。按轮和用例关联，先上传带[实验属性](https://langfuse.com/integrations/native/opentelemetry/experiments)的调用树，再以 SuiteRevision 为评测版本上传成绩。每轮实验名含 Variant 安全名、批次摘要及轮次。只传稳定用例标识和标明 redacted 的停止原因及任务结论。不会创建或同步远端数据集。Archive.Restore 默认没有 Input，应用可按 CaseID、RunID 重新挂回保存的完整 Trace。
 - **覆盖率**　Planned 为计划位置，Sent 为已接收的 Trace，Missing 为无 Trace 位置，Failed 包含已发 Trace 后评分失败的样本。逐样本检查 Trace、Scores、MissingReport 和 Err，局部失败不会回滚已有数据。Samples 含本地原始 ID，避免整项写日志。多轮覆盖、未知和回归仍用 [batch.Compare](../batch.md#跨轮统计比较)。
 
 ## 排查与清理

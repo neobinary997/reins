@@ -47,7 +47,8 @@ func (c *Client) alias(kind, value string) string {
 	return hex.EncodeToString(otlp.Digest(12, kind, value))
 }
 
-func (c *Client) scores(report eval.Report, opts ReportOptions) ([]score, error) {
+// checkNames tracks the original check behind each exported name across a batch.
+func (c *Client) scores(report eval.Report, opts ReportOptions, checkNames map[string]string) ([]score, error) {
 	if strings.TrimSpace(opts.Version) == "" {
 		return nil, otel.ErrInput
 	}
@@ -83,13 +84,12 @@ func (c *Client) scores(report eval.Report, opts ReportOptions) ([]score, error)
 		sid := hex.EncodeToString(otlp.Digest(16, "score", id, level, key, opts.Version))
 		scores = append(scores, score{sid, id, name, typ, value, opts.Timestamp.UTC().Truncate(time.Millisecond)})
 	}
-	seen := map[string]bool{}
 	check := func(key, value string) bool {
 		name := "reins.check." + c.alias("check", key)
-		if seen[name] {
+		if previous, ok := checkNames[name]; ok && previous != key {
 			return false
 		}
-		seen[name] = true
+		checkNames[name] = key
 		add("check", key, name, "CATEGORICAL", value)
 		return true
 	}
@@ -116,7 +116,7 @@ func (c *Client) scores(report eval.Report, opts ReportOptions) ([]score, error)
 // ExportReport queues existing verdicts, never traces or evaluations. The same
 // version, timestamp and check identity update the score. Omitted scores remain.
 func (c *Client) ExportReport(ctx context.Context, report eval.Report, opts ReportOptions) ([]ScoreResult, error) {
-	scores, err := c.scores(report, opts)
+	scores, err := c.scores(report, opts, map[string]string{})
 	if err != nil {
 		return nil, err
 	}

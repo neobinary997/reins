@@ -135,7 +135,7 @@ func (t *tree) validate(r trace.Record, parent trace.Record, binding string) {
 
 func (t *tree) facts(r trace.Record) []*attr {
 	a := t.enum("reins.status", string(r.Status), "succeeded", "failed", "canceled", "rejected", "stopped")
-	return append(a, t.enum("error.type", r.ErrorKind, "timeout", "provider_error", "context_canceled", "outcome_unknown", "not_executed", "rejected", "unknown_tool", "invalid_arguments", "check_error", "tool_error", "model_error", "invalid_response", "checkpoint_error")...)
+	return append(a, t.enum("error.type", r.ErrorKind, "timeout", "provider_error", "context_canceled", "outcome_unknown", "not_executed", "rejected", "unknown_tool", "invalid_arguments", "check_error", "tool_error", "model_error", "invalid_response", "checkpoint_error", "preparation_error")...)
 }
 
 // Untimed operations are events on the nearest timed ancestor. No child duration is inferred.
@@ -268,7 +268,7 @@ func (t *tree) step(root *ot.Span, r trace.Run, st trace.Step, i int) {
 }
 
 func convert(cfg Config, r trace.Run) (*collector.ExportTraceServiceRequest, Result, error) {
-	terminal := map[trace.StopReason]trace.Status{trace.Completed: trace.Succeeded, trace.ModelError: trace.Failed, trace.InvalidResponse: trace.Failed, trace.StepLimit: trace.Stopped, trace.ContextCanceled: trace.Canceled, trace.CheckError: trace.Failed, trace.CheckpointError: trace.Failed}
+	terminal := map[trace.StopReason]trace.Status{trace.Completed: trace.Succeeded, trace.ModelError: trace.Failed, trace.InvalidResponse: trace.Failed, trace.StepLimit: trace.Stopped, trace.ContextCanceled: trace.Canceled, trace.CheckError: trace.Failed, trace.CheckpointError: trace.Failed, "preparation_error": trace.Failed}
 	if r.Version != 1 || strings.TrimSpace(r.ID) == "" || r.Status == "" || terminal[r.StopReason] != r.Status || r.StartedAt.IsZero() || r.EndedAt.IsZero() {
 		return nil, Result{}, ErrInput
 	}

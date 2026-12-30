@@ -114,6 +114,45 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+func TestPreparationErrorExport(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spans int
+	}{
+		{"before first step", 1},
+		{"after tool step", 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := sample()
+			r.Status, r.StopReason, r.ErrorKind = trace.Failed, "preparation_error", "preparation_error"
+			if tc.spans == 1 {
+				r.Steps = nil
+			} else {
+				step := &r.Steps[0]
+				step.ModelCall.FinishReason = "tool_calls"
+				step.ToolCalls = []trace.ToolCall{{
+					Record: trace.Record{ID: "tool", Status: trace.Succeeded, StartedAt: r.EndedAt, EndedAt: r.EndedAt},
+					StepID: step.ID, CallID: "write", Name: "write", RequestedAt: r.EndedAt, ResultSource: "tool",
+				}}
+			}
+			e := receive(t, func(req *collector.ExportTraceServiceRequest) {
+				spans := req.ResourceSpans[0].ScopeSpans[0].Spans
+				root := spans[0]
+				if len(spans) != tc.spans || root.GetStatus().GetCode() != ot.Status_STATUS_CODE_ERROR ||
+					lifecycleAttr(root.Attributes, "reins.stop_reason").GetStringValue() != "preparation_error" ||
+					lifecycleAttr(root.Attributes, "error.type").GetStringValue() != "preparation_error" ||
+					intAttr(root, "reins.steps") != int64(len(r.Steps)) || intAttr(root, "reins.tools_started") != int64(len(r.Steps)) {
+					t.Errorf("unexpected spans: %v", spans)
+				}
+			})
+			out, err := e.Export(t.Context(), r)
+			if err != nil || out.State != otel.Accepted || len(out.Diagnostics) != 0 {
+				t.Fatalf("export: %+v, %v", out, err)
+			}
+		})
+	}
+}
+
 func TestRejectBeforeSending(t *testing.T) {
 	e := receive(t, func(*collector.ExportTraceServiceRequest) { t.Error("sent invalid record") })
 	for _, change := range []func(*trace.Run){

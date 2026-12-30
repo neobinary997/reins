@@ -121,6 +121,8 @@ fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
 - 同一 Session 从读取历史到追加消息串行执行。等待期间取消会直接返回上下文错误，不创建 Run，也不产生事件或追加历史。已暂停的会话需先调用 `session.Resume`。不同 Session 可以并行。
 - 回调中可以读取已提交的历史。暂停期间只可见此前的 Turn。当前 Turn 在 Run 最终结束后一次性追加，因此 `RunFinished` 回调中还看不到本次追加。不要在回调内同步等待同一 Session 的下一次运行。
 
+从存储读回已提交轮次后，用 `session, err := agent.RestoreSession(turns)` 恢复独立快照。空历史等同于新会话。每轮需要唯一、非空的 UTF-8 Run ID，以用户输入开头，工具调用在轮内配对。只有用户输入的中断轮次、结果未知以及参数内容损坏的已配对调用都能保留。结构错误返回 `reins.ErrInvalidHistory`（用 `errors.Is` 判断）。应用须核对历史来源和访问权限。恢复待审批的运行仍需在空会话上用检查点调用 `Resume`。
+
 如果应用**自行管理历史**，把以往消息传给 `agent.RunWith(ctx, input, reins.RunOptions{History: history})`。即使运行中断，也只需把 `result.Messages` 追加一次，其中已经包含本次用户输入。传入的工具请求与结果必须在同一批次按 ID 一一对应。缺失或重复配对、未知角色和同时指定托管会话与非空历史，都会在启动前返回可用 `errors.Is(err, reins.ErrInvalidHistory)` 判断的错误。
 
 运行中断后仍可追问。已启动的运行即使返回错误，Session 仍会保存本次输入和已接受的完整消息。工具结果的 `Source` 为 `tool` 或 `loop`。查看 `ErrorKind` 和 `InterruptedBy` 可区分未执行（`not_executed`）和结果未知（`outcome_unknown`），并确认中断原因。SDK 不会重放历史中的调用。下一次运行会把历史发给模型，启用模型输入采集时要考虑历史中的敏感内容。

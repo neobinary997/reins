@@ -93,6 +93,14 @@ func TestSessionInterruptedBatch(t *testing.T) {
 				t.Fatalf("bad interruption: %+v %v", first, err)
 			}
 			testutil.AssertPrivate(t, first.Trace)
+			restored, err := agent.RestoreSession(s.History())
+			if err != nil {
+				t.Fatal(err)
+			}
+			follow, err := restored.Run(context.Background(), "status")
+			if err != nil || follow.Output != wantOutput || writes != 1 || len(restored.History()) != 2 {
+				t.Fatalf("restored follow-up: %+v %v, writes %d", follow, err, writes)
+			}
 			next, err := s.Run(context.Background(), "status")
 			if err != nil || next.Output != wantOutput || len(next.Messages) != 2 || writes != 1 || len(s.History()) != 2 || next.Trace.Summary().ToolsStarted != 0 {
 				t.Fatalf("bad follow-up: %+v %v, writes %d", next, err, writes)

@@ -41,3 +41,27 @@ func ExampleAgent_NewSession() {
 	// New messages: 2
 	// Separate runs: true
 }
+
+func ExampleAgent_RestoreSession() {
+	agent, err := reins.New(reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+		return reins.Reply{Text: req.Messages[0].Text, FinishReason: reins.FinishStop}, nil
+	}})
+	if err != nil {
+		panic(err)
+	}
+	// Load previously committed turns from application storage.
+	turns := []reins.Turn{{RunID: "prior", Messages: []reins.Message{
+		{Role: reins.RoleUser, Text: "Keep the API compatible."},
+		{Role: reins.RoleAssistant, Text: "Noted."},
+	}}}
+	session, err := agent.RestoreSession(turns)
+	if err != nil {
+		panic(err)
+	}
+	next, err := session.Run(context.Background(), "What was my requirement?")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(next.Output, len(session.History()))
+	// Output: Keep the API compatible. 2
+}

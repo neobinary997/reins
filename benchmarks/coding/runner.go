@@ -23,6 +23,16 @@ type codingRunner struct {
 	maxSteps int
 }
 
+// Bump v1 when the fixed tasks, tools, sandbox or checks change. The
+// model and system prompt belong to the caller's variant, not the suite.
+func codingRevision(steps int, timeout time.Duration) string {
+	return fmt.Sprintf("reins-history-v1/steps=%d/timeout=%s", steps, timeout)
+}
+
+func requiredChecks() []string {
+	return []string{"completed", "public_tests", "acceptance_tests"}
+}
+
 func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result, error) {
 	if (r.newModel == nil) == (r.scripted == "") || r.maxSteps < 0 {
 		return batch.Result{}, fmt.Errorf("%w: expected one model source and a nonnegative step limit", eval.ErrInvalidInput)
@@ -38,16 +48,14 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 	if opts.Timeout == 0 {
 		opts.Timeout = 5 * time.Minute
 	}
-	// Bump v1 when the fixed tasks, tools, sandbox or checks change. The
-	// model and system prompt belong to the caller's variant, not the suite.
-	suite := batch.Suite{Revision: fmt.Sprintf("reins-history-v1/steps=%d/timeout=%s", r.maxSteps, opts.Timeout)}
+	suite := batch.Suite{Revision: codingRevision(r.maxSteps, opts.Timeout)}
 	specs := make(map[string]task, len(tasks))
 	for _, spec := range tasks {
 		specs[spec.ID] = spec
 		suite.Cases = append(suite.Cases, batch.Case{
 			Task:     eval.Case{ID: spec.ID, Input: spec.Prompt},
 			Checks:   codingChecks(spec),
-			Required: []string{"completed", "public_tests", "acceptance_tests"},
+			Required: requiredChecks(),
 		})
 	}
 

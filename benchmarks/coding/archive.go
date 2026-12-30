@@ -1,0 +1,153 @@
+package coding
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/neobinary997/reins/batch"
+	"github.com/neobinary997/reins/eval"
+)
+
+// Make each experiment specify its entire budget. Neither CLI defaults nor
+// changes to the runner's defaults should change a saved configuration.
+type experimentConfig struct {
+	Scripted    string `json:"scripted"`
+	Repeats     int    `json:"repeats"`
+	Parallelism int    `json:"parallelism"`
+	MaxSteps    int    `json:"maxSteps"`
+	Timeout     string `json:"timeout"`
+}
+
+// Reject duplicate settings too, especially for the execution budget.
+func (c *experimentConfig) UnmarshalJSON(data []byte) error {
+	var cfg experimentConfig
+	fields := map[string]any{
+		"scripted": &cfg.Scripted, "repeats": &cfg.Repeats, "parallelism": &cfg.Parallelism,
+		"maxSteps": &cfg.MaxSteps, "timeout": &cfg.Timeout,
+	}
+	if arguments(data, fields) != nil {
+		return errors.New("invalid configuration: expected scripted, repeats, parallelism, maxSteps and timeout exactly once")
+	}
+	*c = cfg
+	return nil
+}
+
+func (c experimentConfig) options() (batch.Options, error) {
+	if c.Scripted != "reference" && c.Scripted != "regression" {
+		return batch.Options{}, errors.New("scripted must be reference or regression")
+	}
+	if c.Repeats < 1 || c.Parallelism < 1 || c.MaxSteps < 1 {
+		return batch.Options{}, errors.New("repeats, parallelism and maxSteps must be positive")
+	}
+	timeout, err := time.ParseDuration(c.Timeout)
+	if err != nil || timeout <= 0 {
+		return batch.Options{}, errors.New("timeout must be a positive duration such as 5m")
+	}
+	return batch.Options{Variant: "scripted-" + c.Scripted, Repeats: c.Repeats, Parallelism: c.Parallelism, Timeout: timeout}, nil
+}
+
+type experimentArchive struct {
+	Version int                    `json:"version"`
+	Config  experimentConfig       `json:"config"`
+	Batch   batch.Archive          `json:"batch"`
+	Inputs  map[string]*eval.Input `json:"inputs,omitempty"`
+}
+
+func readJSON(path string, dst any) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	d := json.NewDecoder(f)
+	d.DisallowUnknownFields()
+	if err := d.Decode(dst); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return fmt.Errorf("%s: expected one JSON object", path)
+	}
+	return nil
+}
+
+func loadExperiment(path string) (batch.Result, error) {
+	var a experimentArchive
+	if err := readJSON(path, &a); err != nil {
+		return batch.Result{}, err
+	}
+	if a.Version != 1 {
+		return batch.Result{}, fmt.Errorf("unsupported coding archive version %d", a.Version)
+	}
+	opts, err := a.Config.options()
+	if err != nil {
+		return batch.Result{}, err
+	}
+	if a.Batch.Variant != opts.Variant || a.Batch.Repeats != opts.Repeats ||
+		a.Batch.SuiteRevision != codingRevision(a.Config.MaxSteps, opts.Timeout) {
+		return batch.Result{}, errors.New("archive configuration does not match batch")
+	}
+	for _, c := range a.Batch.Cases {
+		if !slices.Equal(c.Required, requiredChecks()) {
+			return batch.Result{}, fmt.Errorf("unexpected required checks for %q", c.ID)
+		}
+	}
+	result, err := a.Batch.Restore()
+	if err != nil || a.Inputs == nil {
+		return result, err
+	}
+	// Optional diagnostics must belong to this plan. Reports remain the
+	// only source of verdicts, including for interrupted samples.
+	count := 0
+	for _, s := range result.Samples {
+		if s.RunID == "" {
+			continue
+		}
+		in := a.Inputs[s.RunID]
+		if in == nil || in.Trace.ID != s.RunID || in.Case.ID != s.CaseID || in.Trace.StopReason != s.StopReason {
+			return batch.Result{}, fmt.Errorf("unmatched input for run %q", s.RunID)
+		}
+		if err := in.Validate(); err != nil {
+			return batch.Result{}, err
+		}
+		count++
+	}
+	if count != len(a.Inputs) {
+		return batch.Result{}, errors.New("unexpected inputs outside the batch")
+	}
+	return result, nil
+}
+
+// Publish a complete private file without replacing another run's archive,
+// even when two processes race to publish to the same path.
+func saveExperiment(path string, cfg experimentConfig, result batch.Result, inputs bool) error {
+	archive, err := result.Archive()
+	if err != nil {
+		return err
+	}
+	a := experimentArchive{Version: 1, Config: cfg, Batch: archive}
+	if inputs {
+		a.Inputs = make(map[string]*eval.Input)
+		for _, s := range result.Samples {
+			if s.Input != nil {
+				a.Inputs[s.RunID] = s.Input
+			}
+		}
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".codingbench-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	encoder := json.NewEncoder(f)
+	encoder.SetIndent("", "  ")
+	if err := errors.Join(encoder.Encode(a), f.Close()); err != nil {
+		return err
+	}
+	return os.Link(f.Name(), path)
+}

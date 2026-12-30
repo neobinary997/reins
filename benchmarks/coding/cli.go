@@ -1,0 +1,191 @@
+package coding
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/neobinary997/reins/batch"
+	"github.com/neobinary997/reins/eval"
+)
+
+const usage = `Usage:
+  codingbench run -config CONFIG.json -out NEW.json [-inputs] [-json]
+  codingbench summary [-json] ARCHIVE.json
+  codingbench compare [-json] BASELINE.json CANDIDATE.json
+
+Run from the repository root with Docker and the pinned Git history.
+-inputs includes task text, traces and private test evidence in the archive.
+Summary and compare read saved reports offline. -json prints SDK statistics.
+`
+
+// RunCLI executes a codingbench command. Only run uses the repository.
+// A failed task is a valid measurement. Interrupted or inconclusive runs
+// return an error after saving any valid partial batch.
+func RunCLI(ctx context.Context, repo string, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	switch args[0] {
+	case "help", "-h", "--help":
+		_, err := io.WriteString(out, usage)
+		return err
+	case "run", "summary", "compare":
+	default:
+		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
+	}
+
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	asJSON := flags.Bool("json", false, "print JSON statistics")
+	var config, path string
+	var inputs bool
+	if args[0] == "run" {
+		flags.StringVar(&config, "config", "", "experiment configuration")
+		flags.StringVar(&path, "out", "", "new archive path")
+		flags.BoolVar(&inputs, "inputs", false, "include private evaluation inputs")
+	}
+	if err := flags.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, err = io.WriteString(out, usage)
+			return err
+		}
+		return fmt.Errorf("%w\n%s", err, usage)
+	}
+	switch args[0] {
+	case "run":
+		if flags.NArg() != 0 || config == "" || path == "" {
+			return errors.New(usage)
+		}
+		return runExperiment(ctx, repo, config, path, inputs, *asJSON, out)
+	case "summary":
+		if flags.NArg() != 1 {
+			return errors.New(usage)
+		}
+		r, err := loadExperiment(flags.Arg(0))
+		if err != nil {
+			return err
+		}
+		return printSummary(out, r, *asJSON)
+	default:
+		if flags.NArg() != 2 {
+			return errors.New(usage)
+		}
+		base, err := loadExperiment(flags.Arg(0))
+		if err != nil {
+			return fmt.Errorf("baseline: %w", err)
+		}
+		candidate, err := loadExperiment(flags.Arg(1))
+		if err != nil {
+			return fmt.Errorf("candidate: %w", err)
+		}
+		diff, err := batch.Compare(base, candidate)
+		if err != nil {
+			return err
+		}
+		return printComparison(out, diff, *asJSON)
+	}
+}
+
+func runExperiment(ctx context.Context, repo, config, path string, inputs, asJSON bool, out io.Writer) error {
+	var cfg experimentConfig
+	if err := readJSON(config, &cfg); err != nil {
+		return err
+	}
+	opts, err := cfg.options()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("archive %s: %w", path, os.ErrExist)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return err
+	}
+	opts.ID = fmt.Sprintf("%s-%x", opts.Variant, id)
+	runner := codingRunner{repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps}
+	result, runErr := runner.run(ctx, opts)
+	if len(result.Samples) == 0 {
+		return runErr
+	}
+	if err := saveExperiment(path, cfg, result, inputs); err != nil {
+		return errors.Join(runErr, fmt.Errorf("save archive %s: %w", path, err))
+	}
+	for _, s := range result.Samples {
+		if s.Status != batch.Completed || s.Outcome == eval.CaseUnknown || (s.Report != nil && len(s.Report.Errors) != 0) {
+			runErr = errors.Join(runErr, fmt.Errorf("incomplete evaluation, inspect %s with codingbench summary", path))
+			break
+		}
+	}
+	return errors.Join(runErr, printSummary(out, result, asJSON))
+}
+
+func printSummary(out io.Writer, result batch.Result, asJSON bool) error {
+	s, err := result.Summary()
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return json.NewEncoder(out).Encode(s)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "batch=%s variant=%s suite=%s repeats=%d\n", s.ID, s.Variant, s.SuiteRevision, s.Repeats)
+	for _, sample := range result.Samples {
+		fmt.Fprintf(&b, "round=%d case=%s status=%s outcome=%s", sample.Round, sample.CaseID, sample.Status, sample.Outcome)
+		if sample.RunID != "" {
+			fmt.Fprintf(&b, " stop=%s run=%s", sample.StopReason, sample.RunID)
+		}
+		for _, e := range sample.Errors {
+			fmt.Fprintf(&b, " error_stage=%s", e.Stage)
+		}
+		if sample.Report != nil {
+			for _, check := range sample.Report.Results {
+				fmt.Fprintf(&b, " %s=%s", check.Name, check.Status)
+			}
+			for _, e := range sample.Report.Errors {
+				fmt.Fprintf(&b, " %s=check_error", e.Name)
+			}
+		}
+		b.WriteByte('\n')
+	}
+	t := s.Totals
+	fmt.Fprintf(&b, "planned=%d covered=%d passed=%d failed=%d unknown=%d\n", t.Planned, t.Covered, t.Passed, t.Failed, t.Unknown)
+	_, err = io.WriteString(out, b.String())
+	return err
+}
+
+func printComparison(out io.Writer, diff batch.Comparison, asJSON bool) error {
+	if asJSON {
+		return json.NewEncoder(out).Encode(diff)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "baseline=%s candidate=%s\n", diff.BaselineID, diff.CandidateID)
+	for i, round := range diff.Rounds {
+		for _, c := range round.Cases {
+			fmt.Fprintf(&b, "round=%d case=%s change=%s", i+1, c.CaseID, c.Change)
+			for _, check := range c.Checks {
+				if check.Baseline != check.Candidate {
+					fmt.Fprintf(&b, " %s=%s->%s", check.Name, check.Baseline, check.Candidate)
+				}
+			}
+			b.WriteByte('\n')
+		}
+	}
+	t := diff.Totals
+	fmt.Fprintf(&b, "planned=%d pairs=%d improved=%d regressed=%d both_passed=%d both_failed=%d inconclusive=%d\n", t.Planned, diff.Rates.Pairs, t.Improved, t.Regressed, t.BothPassed, t.BothFailed, t.Inconclusive)
+	_, err := io.WriteString(out, b.String())
+	return err
+}

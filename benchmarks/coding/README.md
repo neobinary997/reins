@@ -2,6 +2,45 @@
 
 每道题从 Reins 的真实修复提交提取。可以在宿主机复验可信的历史对照，也可以在 Docker 中让预设模型调用工具完成修复，再逐题比较两批结果。预设模型使用已知答案，结果只验证执行和评测流程。
 
+## 运行和归档实验
+
+在仓库根目录执行。需要本地 Git 历史、Docker 和已有的 `golang:1.25-alpine` 镜像。两份配置都用预设模型，无需密钥。每次运行创建新的批次 ID，输出文件必须是新路径。
+
+```sh
+out=$(mktemp -d)
+go build -o "$out/codingbench" ./cmd/codingbench
+"$out/codingbench" run -config benchmarks/coding/configs/reference.json -out "$out/base.json"
+"$out/codingbench" run -config benchmarks/coding/configs/regression.json -out "$out/candidate.json"
+"$out/codingbench" summary "$out/candidate.json"
+"$out/codingbench" compare "$out/base.json" "$out/candidate.json"
+```
+
+预期两批各有 3 个可判定的样本。参考修复全部通过，不完整修复全部失败。比较按基线到候选的顺序输出三行 `change=regressed acceptance_tests=pass->fail`，汇总中 `pairs=3`、`regressed=3`、`inconclusive=0`。
+
+### 实验配置
+
+复制[参考修复](configs/reference.json)或[不完整修复](configs/regression.json)的 JSON 文件即可调整实验。五个字段均需显式指定。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。
+
+| 字段 | 示例 | 含义 |
+| --- | --- | --- |
+| `scripted` | `"reference"` | 预设答案，支持 `reference`、`regression`。对应批次的 `Variant` 带 `scripted-` 前缀 |
+| `repeats` | `1` | 整套任务的总轮数 |
+| `parallelism` | `2` | 同一轮最多并发的样本数 |
+| `maxSteps` | `20` | 单次 Agent 运行的步数上限 |
+| `timeout` | `"5m"` | 每样本从准备到评测的时限，使用 Go 时长格式 |
+
+### 离线读取和比较
+
+- `summary` 和 `compare` 仅需可执行文件和归档，无需项目目录、Git、Docker 或模型。三个子命令都可加 `-json` 输出 [`batch.Summary` 或 `batch.Comparison`](../../docs/batch.md#跨轮统计比较)，例如 `"$out/codingbench" compare -json "$out/base.json" "$out/candidate.json"`。选项放在位置参数前。
+- `summary` 区分计划数、可判定数、通过、失败和未知。`compare` 检查批次 ID、Run ID、轮数、套件版本和用例计划，拒绝比较不同的步数或时限。配对通过率只计两边都可判定的样本，零配对时 JSON 比率为 `null`。
+- `run` 在任务失败时仍返回成功。发生中断、样本异常、未知结论或检查出错时，尽量先保存有效的部分批次，再以非零状态退出。查看 `status`、`error_stage` 和各项检查定位原因。配置、归档或比较无效时命令也返回非零。离线查看和比较允许存在回归或未知结论。
+
+### 归档内容
+
+[归档](archive.go)为单个 JSON 文件，包含 `version`、`config` 和 [`batch`](../../docs/batch.md#多轮归档)。它保存完整样本计划、执行状态、Run ID、停止原因、出错阶段和已有报告。先写入同目录私有临时文件，再用硬链接发布，要求输出文件系统支持硬链接。不会覆盖已有文件。
+
+默认省略题面、Trace、外部证据和错误原文。需要排查时给 `run` 加 `-inputs`，按 Run ID 另外在同一文件的 `inputs` 中保留已取得的 `eval.Input`，含题面、默认采集范围内的 Trace 和原始测试报告。**这可能包含隐藏验收内容和源码片段，请勿提交或公开分享。** 离线命令验证输入归属，按已保存的报告统计，不重新调用模型、工具或检查函数。
+
 ## 用 Agent 比较两批修复
 
 在仓库根目录执行以下命令。需要本地 Git 历史、Docker 和 `golang:1.25-alpine` 镜像，无需模型密钥。

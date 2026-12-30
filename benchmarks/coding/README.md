@@ -56,6 +56,8 @@ go run ./cmd/codingbench summary "$base"
 go run ./cmd/codingbench compare "$base" "$out/live.json"
 ```
 
+后续的[执行效率实验设计](efficiency.md)说明如何控制整批用量、验证完成提示，并在相同预算下比较两版策略。
+
 ### 实验配置
 
 复制[参考修复](configs/reference.json)、[不完整修复](configs/regression.json)或[真实模型](configs/deepseek.json)的 JSON 文件即可调整实验。`scripted` 和 `model` 必须二选一，其余四个字段均必填。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。

@@ -40,12 +40,12 @@
 
 | RunOptions 字段 | 行为 |
 | --- | --- |
-| `MaxSteps` | 零值使用 20，正整数指定上限，负值在启动前报错。最后一步先完成整批工具。若该步给出最终答复则正常结束，否则以 `trace.StepLimit` 停止且 Go 错误为 nil |
+| `MaxSteps` | 零值使用 20，正整数指定上限，负值在启动前报错。最后一步给出最终答复则正常结束。若请求工具，仍可等待审批，整批处理完后以 `trace.StepLimit` 停止且 Go 错误为 nil |
 | `System` | 每轮通过 `Request.System` 传给模型，不追加到历史 |
 | `History` | 直接调用 `agent.RunWith` 时传入以往的消息。使用 Session 时留空 |
 | `CheckTool` | 对已注册且参数为合法 JSON 的请求，按顺序传入独立副本。缺省放行。`false, nil` 拒绝该调用，模型可继续处理。配置检查点后可直接返回 `reins.ErrApprovalRequired` 请求审批。其余错误以 `trace.CheckError` 停止。工具负责校验参数语义 |
 | `Checkpoints` | 可选的[检查点存储](checkpoints.md)，接收原始上下文，支持工具审批前暂停和跨进程恢复 |
-| `PauseAfterStep` | 配置存储后，可在本段执行完成工具批次且仍有下一步预算时暂停 |
+| `PauseAfterStep` | 设为 `true` 时必须提供 `Checkpoints`，否则启动前报错。本段执行完成工具批次且仍有下一步预算时暂停 |
 | `Revision` | 可选的应用版本标识，用于约束恢复时的实现、环境或策略版本 |
 | `Observe` | 同步接收只含执行事实的事件。回调会阻塞执行，应尽快返回 |
 | `OnTextDelta` | 同步接收每步的原始文本片段，默认关闭。仅供预览，可能包含敏感内容 |
@@ -54,7 +54,7 @@
 
 ## 流式输出
 
-在 `agent.RunWith` 或 `session.RunWith` 上设置 [`RunOptions.OnTextDelta`](../README.md#流式输出)。回调收到本次运行的上下文和 `reins.TextDelta{RunID, StepID, Text}`。它在 `ModelStarting` 之后、`AttemptReported` 和 `ModelFinished` 之前按顺序同步执行。慢回调会延迟读取后续数据，取消运行时也需要回调配合返回。
+在 Agent 或 Session 的 `RunWith` 上设置 [`RunOptions.OnTextDelta`](../README.md#流式输出)。若要在 `Resume` 后继续接收预览，恢复时重新提供回调，已交付的片段不会重发。回调收到当前上下文和 `reins.TextDelta{RunID, StepID, Text}`。它在 `ModelStarting` 之后、`AttemptReported` 和 `ModelFinished` 之前按顺序同步执行。慢回调会延迟读取后续数据，取消运行时也需要回调配合返回。
 
 - **界面展示**　按 `RunID` 和 `StepID` 追加非空文本。每步可能先有正文，再请求工具。片段边界由模型提供，不保证与 Token 一一对应。回调不包含工具参数或推理字段，正文不写入 `Observe` 或默认 Trace。
 - **确认与中断**　以 `Result.Messages` 中的完整回复为准，最终答复见 `Result.Output`。断流、取消或校验失败时，界面应清掉或标明未确认的预览，不能将它追加到历史。若取消与完整回复同时到达，沿用[中断规则](design.md#历史追加与中断)。
@@ -92,7 +92,7 @@
 
 - `session.History()` 返回按追加顺序排列的 `[]reins.Turn` 深拷贝。每个 Turn 的 `RunID` 等于对应的 `result.Trace.ID`，`Messages` 是该次运行新增的消息。Session 在内存中保留完整正文，不保存 Trace。应用负责会话生命周期、持久化与 Trace 保留策略。
 - 同一 Session 从读取历史到追加消息串行执行。等待期间取消会直接返回上下文错误，不创建 Run，也不产生事件或追加历史。已暂停的会话需先调用 `session.Resume`。不同 Session 可以并行。
-- 回调中可以读取已提交的历史。当前 Turn 在执行循环返回后一次性追加，因此 `RunFinished` 回调中还看不到本次追加。不要在回调内同步等待同一 Session 的下一次运行。
+- 回调中可以读取已提交的历史。暂停期间只可见此前的 Turn。当前 Turn 在 Run 最终结束后一次性追加，因此 `RunFinished` 回调中还看不到本次追加。不要在回调内同步等待同一 Session 的下一次运行。
 
 如果应用**自行管理历史**，把以往消息传给 `agent.RunWith(ctx, input, reins.RunOptions{History: history})`。即使运行中断，也只需把 `result.Messages` 追加一次，其中已经包含本次用户输入。传入的工具请求与结果必须在同一批次按 ID 一一对应。缺失或重复配对、未知角色和同时指定托管会话与非空历史，都会在启动前返回可用 `errors.Is(err, reins.ErrInvalidHistory)` 判断的错误。
 
@@ -110,7 +110,9 @@
 
 事件按单次运行内的发生顺序交付，使用 `RunID`、`StepID` 和 `RecordID` 定位记录。模型适配器返回后，Loop 按报告顺序发出 `AttemptReported`，随后发出 `ModelFinished`。事件时间表示交付时刻，提供商请求的时间见 Attempt。
 
-同一回复的所有 `ToolRequested` 先于该批工具执行。`ModelStarting` 和 `ToolStarting` 在最后一次取消检查前发出。观察者此时仍可取消，实际是否启动以记录的 `StartedAt` 为准。被拒绝的请求有 `ToolFinished`，没有 `ToolStarting`。停止原因见 `RunFinished` 和 `result.Trace.StopReason`。
+同一回复的所有 `ToolRequested` 先于该批工具执行。`ModelStarting` 和 `ToolStarting` 在最后一次取消检查前发出。观察者此时仍可取消，实际是否启动以记录的 `StartedAt` 为准。被拒绝的请求有 `ToolFinished`，没有 `ToolStarting`。
+
+暂停时发出 `RunPaused`，恢复时发出 `RunResumed`，两者的 `StopReason` 均为该次暂停原因。等待审批时当前 Step 尚未发出 `StepFinished`，步骤交接时该事件已经发出。只有 Run 结束才发出 `RunFinished`。参见[审批事件顺序测试](../checkpoint_test.go)。
 
 ## 统计尝试与用量
 

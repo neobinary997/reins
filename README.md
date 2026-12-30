@@ -13,7 +13,7 @@
 
 **Reins 是一个可嵌入 Go 应用的轻量级 Agent Harness SDK。** 你提供模型和工具，Reins 负责多轮调用、执行控制和会话历史。每次运行都会生成一份执行轨迹（Trace）。你可以结合测试报告等外部证据，反复评测同一份记录，无需再次调用模型或工具。
 
-> **项目状态**　[第一阶段验收](docs/design.md#第一阶段验收标准)已通过，SDK 尚未发布。当前支持单次离线评测、[批量重复运行](docs/batch.md)和[两组实验的逐例比较](docs/experiments.md)。批量执行默认串行一轮，`Repeats` 指定总轮数，`Parallelism` 限制同一轮的并发样本数。
+> **项目状态**　[第一阶段验收](docs/design.md#第一阶段验收标准)已通过，SDK 尚未发布。执行支持[流式输出](#流式输出)、[人工审批与跨进程恢复](docs/checkpoints.md)。评测支持[单次离线检查](docs/evaluation.md)、[批量重复运行](docs/batch.md)和[两组实验的逐例比较](docs/experiments.md)。
 
 ## 运行 Coding Agent 验收
 
@@ -170,7 +170,9 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 
 ### 等待人工审批与跨进程恢复
 
-在 `RunOptions.Checkpoints` 配置私有存储。工具需要人工审批时，`CheckTool` 返回 `false, reins.ErrApprovalRequired`。保存成功后，应用记下 `result.Pause.ID` 就可以退出。另一个进程用 `reins.InspectCheckpoint` 查看请求，再用 `agent.Resume` 或 `session.Resume` 批准或拒绝这一条。设置 `PauseAfterStep` 也可以在完成一批工具后主动暂停。
+在 `RunOptions.Checkpoints` 配置私有存储。工具需要人工审批时，`CheckTool` 返回 `false, reins.ErrApprovalRequired`。保存成功后，应用记下 `result.Pause.ID` 就可以退出。另一个进程用 `reins.InspectCheckpoint` 查看请求，再用 `agent.Resume` 或 `session.Resume` 批准或拒绝这一条。设置 `PauseAfterStep` 也可以在完成一批工具且还有下一步预算时主动暂停。
+
+**暂停时 `err` 为 `nil`，`result.Messages` 为空。** 每次调用或恢复后都要检查 `result.Pause`。整次运行结束后再[评测最终记录](docs/evaluation.md#准备输入)。自管历史时也等到此时再追加消息。
 
 检查点包含原始正文，同一个 ID 只能领取一次。仅支持从保存成功的暂停点继续。参见[分进程体验批准和拒绝](docs/checkpoints.md#分进程体验)、[Go 接入示例](checkpoint_example_test.go)和[跨进程竞争测试](checkpoint_process_test.go)。
 
@@ -192,7 +194,7 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 
 | 包 | 已实现的职责 | 示例 |
 | --- | --- | --- |
-| [`reins`](agent.go) | 定义 Agent、注册工具、配置运行，管理内存会话 | [执行控制](run_example_test.go) · [会话](session_example_test.go) · [自管历史](history_codec_example_test.go) |
+| [`reins`](agent.go) | 定义 Agent、注册工具、配置运行，管理内存会话和检查点 | [执行控制](run_example_test.go) · [会话](session_example_test.go) · [自管历史](history_codec_example_test.go) · [审批与恢复](examples/approval) |
 | [`internal/loop`](internal/loop) | 推进步骤、校验回复、调度工具、配对结果 | [两步工具调用](example_test.go) |
 | [`model`](model) | 定义模型请求、回复、消息和工具协议 | [预设模型](examples/coding/scripted.go) |
 | [`providers/openai`](providers/openai) | 适配 OpenAI Chat Completions | [本地 HTTP 示例](providers/openai/example_test.go) |
@@ -233,8 +235,8 @@ bash scripts/check-offline.sh
 已有两组评测报告时，用 [`eval.Compare`](docs/experiments.md) 按用例 ID 配对，按检查名定位回归。效率均值只纳入两版都通过且该指标数据完整的用例。运行 [CSV 离线比较](examples/coding/README.md#离线比较两份实验)可以看到 `TestCompatibility` 从通过变为失败。
 
 - [x] 支持[批量执行和环境重置](docs/batch.md)，从完整用例计划和已有报告生成 `eval.Experiment`。
-- [x] 支持[重复运行](docs/batch.md#重复运行)，按样本重建环境，按轮次导出实验。
-- [x] 支持[有限并发](docs/batch.md#有限并发)，从准备到清理限制同时占用的环境数。
+- [x] 支持[重复运行](docs/batch.md#重复运行)，默认一轮，`Repeats` 指定总轮数。按样本重建环境，按轮次导出实验。
+- [x] 支持[有限并发](docs/batch.md#有限并发)，默认串行，`Parallelism` 限制同一轮从准备到清理同时占用的环境数。
 - [x] 支持[跨轮统计比较](docs/batch.md#跨轮统计比较)，查看配对通过率、覆盖数、逐轮检查和资源消耗。
 - [x] 在同一任务集上[对比完整保留、按批次裁剪、改写后裁剪、两种全文恢复提示和局部恢复](docs/context-compression.md)，核对修复质量、重读开销和旧版恢复成本。
 - [ ] 在同一任务集上分别对比模型和提示词。

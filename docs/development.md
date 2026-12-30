@@ -30,6 +30,8 @@ GOFLAGS="-overlay=/tmp/overlay.json -tags=custom" go test -count=1 -run '^TestSD
 | 回调与快照 | 既改回调收到的嵌套数据，也通过闭包改调用方手里的原始缓冲区 | [模型返回后](../internal/loop/event_test.go)的校验、采集与执行应使用同一份快照。[多项评测](../eval/eval_test.go)的每个检查和汇总应看到同一份原始证据。单线程串改也可能通过 `-race` |
 | 取消与副作用 | 在启动前、模型交回完整答复时、工具执行中、两次工具调用之间分别取消 | 用[实际调用和事件](../internal/loop/event_test.go)、[下一轮历史](../session_interrupt_test.go)与 Trace 交叉核对。启动前事件不能证明实际调用。保留已确认结果，区分结果未知和未执行，追问不重放写入 |
 | 会话串行化 | 用通道阻塞第一次调用，确认第二次已进入等待，再分别放行和取消。换成两个会话作对照 | [TestSessionConcurrency](../session_concurrency_test.go) 核对历史一次性追加、排队取消无事件、不同会话可并行。超时只用于防止测试挂起 |
+| 流式预览 | 在首个片段后取消，或在工具参数已到齐但尚未收到 `[DONE]` 时断流 | [会话取消](../session_stream_test.go)核对历史不含半条回复。[流式工具测试](../providers/openai/stream_integration_test.go)核对断流时工具零执行，正常时按索引组装并整批校验 |
+| 审批与恢复 | 同批连续暂停、在最后一步审批、让两个进程领取同一 ID | [审批测试](../checkpoint_test.go)核对决定只影响当前请求、预算不重置。[会话测试](../session_checkpoint_test.go)核对整轮只追加一次。[跨进程测试](../checkpoint_process_test.go)核对只有一个进程领取成功，两个工具各执行一次 |
 | 正文采集 | 给输入、参数、结果、错误放入可识别的合成文本，再传入损坏的 JSON 参数 | [采集测试](../internal/loop/capture_test.go)检查默认序列化结果不泄露正文。开启采集后，坏参数不能让本轮回复和下轮输入一起丢失 |
 | 重试与预算 | 先超时再成功，分别给出未知、显式零、部分已知和溢出的用量 | [重试测试](../internal/loop/attempt_test.go)核对 Step 与 Attempt。[预算测试](../eval/checks_test.go)区分已知小计超限和证据不足，汇总饱和时回到明细判定 |
 | 外部证据 | 混入其他 Run 的步骤、错配父 ID、让同一目标 ID 指向两条记录，再与字段缺失的旧记录对照 | [归属冲突](../eval/evidence_test.go)在检查启动前拒绝。[缺失证据](../eval/checks_test.go)只影响依赖该证据的结论，[检查出错](../eval/eval_test.go)后仍执行其他项 |

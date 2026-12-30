@@ -17,15 +17,16 @@ import (
 // Choose either a known repair or an independent model factory. Only the
 // trusted scripted model needs access to the historical repair.
 type codingRunner struct {
-	repo        string
-	scripted    string
-	newModel    func(caseID string) reins.Model
-	system      string
-	finishHints bool
-	maxSteps    int
-	diagnostics map[string]sampleDiagnostics
-	liveModel   string
-	budget      *tokenBudget
+	prepareMessages func(context.Context, reins.Request) ([]reins.Message, error)
+	repo            string
+	scripted        string
+	newModel        func(caseID string) reins.Model
+	system          string
+	finishHints     bool
+	maxSteps        int
+	diagnostics     map[string]sampleDiagnostics
+	liveModel       string
+	budget          *tokenBudget
 }
 
 // Bump v1 when the fixed tasks, tools, sandbox or checks change. The
@@ -149,7 +150,7 @@ func (r codingRunner) runAgent(ctx context.Context, model reins.Model, w *worksp
 	}
 	var toolsRequested bool
 	result, err := agent.RunWith(runCtx, spec.Prompt, reins.RunOptions{
-		System: r.system, MaxSteps: r.maxSteps,
+		System: r.system, MaxSteps: r.maxSteps, PrepareMessages: r.prepareMessages,
 		Observe: func(_ context.Context, event reins.Event) {
 			switch event.Kind {
 			case reins.StepStarted:

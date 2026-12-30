@@ -235,3 +235,21 @@ REINS_TEST_DOCKER=1 go test -count=1 -v -run '^TestDocker(RunTests|LiveCancellat
 - `acceptance/` 的 `*_test.go` 安装到目标包，必要的 `.patch` 只在验收阶段应用。用父版本已有的接口测试可观察行为，`acceptanceTest` 和 `failure` 分别指定顶层测试名和预期失败断言片段。
 
 任务清单、Git 历史、对照补丁和独立验收都留在项目快照外。历史修复只证明任务有已知可行解。模型、工具和预算将在实际运行实验时单独固定。
+
+## 逐步准备消息的离线对照
+
+运行 [TestDockerContextWindow](context_docker_test.go) 需要本地 Git 历史和上面的 Docker 镜像。两组都用预设参考修复、原五个工具、每题 20 步和 5 分钟上限，一轮三题，批次并发上限 2。只改变每步传入的消息，候选保留题面和最近一对工具请求与结果。该脚本每步只请求一个工具，通用策略需保留整批配对。
+
+```sh
+REINS_TEST_DOCKER=1 go test -count=1 -timeout=12m -v -run '^TestDockerContextWindow$' ./benchmarks/coding
+```
+
+v0.3.0 开发期的一次本地观测如下。用时来自 Run 的起止时间，不含独立复测。调用数和工具启动数两侧相同。
+
+| 历史任务 | 完整 / 窗口 | 模型调用 | 工具启动 | 完整用时 | 窗口用时 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| batch-paused-run | 通过 / 通过 | 6 | 5 | 6.35 s | 5.80 s |
+| csv-acceptance-order | 通过 / 通过 | 6 | 5 | 11.12 s | 10.68 s |
+| eval-snapshot-isolation | 通过 / 通过 | 4 | 3 | 5.05 s | 4.89 s |
+
+两组分别覆盖 3/3，未知 0，配对 3/3，通过率均为 100%。各 16 次模型调用、13 次工具启动。累计 SDK 请求 JSON 为 303,519 和 124,356 字节。脚本只查看最后一次工具结果，未报告 Token，输入和输出用量的有效配对均为 0。这一轮不能推断实际 Token、速度或真实模型的修复质量。需要追问旧版本时，见[丢失旧信息的反例](../../context_window_test.go)。

@@ -67,6 +67,16 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 在 Run 启动前中断时，索引可能只有用例计划。启动后即使模型出错，索引也会关联已保存的 Trace。缺少评测报告时，本例显示 `inconclusive`。预设运行和 Docker 实跑使用不同的固定条件版本，不能混合比较。
 
+### 用同一份归档查看调用树和评分
+
+使用 Go 1.26+ 时，可沿用上面的 `out` 目录，先在仓库根目录运行集成示例的离线模式。首次运行可能需要下载依赖。示例只读取预设的 `csv-v1` 索引和对应的 Run 文件，不重跑 Agent，也不连接平台。
+
+```sh
+(cd integrations && go run ./examples/csv -mode offline "$out"/experiments/*.json)
+```
+
+预期两条结果分别包含 `outcome=pass` 和 `outcome=fail`。要查看调用树，可按 [Collector 指南](../../docs/integrations/opentelemetry.md#本地验收)配置接收端。要对比检查分和任务分，可按 [Langfuse 指南](../../docs/integrations/langfuse.md#本机复现)创建实验。沿用现有归档时跳过指南中重新设置 `out` 和生成归档的步骤。同一 Run 在同一个 Langfuse 项目中只上传一次 Trace，后续补分用 `-mode scores`。
+
 ### 用退出码拦截回归
 
 在 `-compare` 后加上 `-gate`，要求每个用例都能判定且候选通过所有必选检查。沿用上面的 `out` 目录，先构建二进制，以便 CI 直接读取程序的退出码。以下命令使用故意损坏兼容性的候选，预期返回 1。
@@ -88,7 +98,7 @@ go build -o "$out/coding" ./examples/coding
 
 ### 在 CI 中运行离线检查
 
-[GitHub Actions 工作流](../../.github/workflows/offline.yml)在拉取请求和推送到 `main` 时，分别用 Go 1.22.x 和最新稳定版运行 `go test ./...` 和 `go vet ./...`。稳定版额外运行 `GOFLAGS=-race go test ./...` 和[CSV 离线回归检查](../../scripts/check-offline.sh)。本地运行回归脚本只需 Bash 和 Go 1.22 或更高版本。
+[GitHub Actions 工作流](../../.github/workflows/offline.yml)在拉取请求和推送到 `main` 时，分别用 Go 1.22.x 和最新稳定版对根模块运行 `go test ./...` 和 `go vet ./...`。稳定版额外运行 `GOFLAGS=-race go test ./...` 和[CSV 离线回归检查](../../scripts/check-offline.sh)。[集成模块单独验证](../../docs/development.md#验证集成模块)。本地运行回归脚本只需 Bash 和 Go 1.22 或更高版本。
 
 ```sh
 bash scripts/check-offline.sh > comparison.json

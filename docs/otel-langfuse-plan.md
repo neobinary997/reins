@@ -2,7 +2,7 @@
 
 **目标**　开发者可以把一次 Reins 运行导出到标准 OpenTelemetry Collector，也可以直接在 Langfuse 查看调用树、独立评测结果和两组实验的逐例差异。断开平台后，原有执行、离线重评和 CI 回归检查仍然可用。
 
-**状态**　M1 至 M5 和[发布前评审复验](#发布前评审复验)已完成。安装方式见 [v0.2.0 发布说明](releases/v0.2.0.md)。调研基线为 `23ae9714c2775288931c3835d67f859227764c79`。实施起点与调研基线一致，工作区仅有本计划。
+**状态**　[v0.2.0 已发布](https://github.com/neobinary997/reins/releases/tag/v0.2.0)，[两个模块的远程安装](#发布与远程安装验收)均已验证。安装方式见[发布说明](releases/v0.2.0.md#安装发布版本)。调研基线为 `23ae9714c2775288931c3835d67f859227764c79`。实施起点与调研基线一致，工作区仅有本计划。
 
 ## 实施起点与复验
 
@@ -179,7 +179,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 实际 experiment-items 返回相同的 `case-0d0de20caef50ee2fba48416041cb803`。两条运行均 completed，首次请求超时后恢复，instruction 均为 insufficient_evidence。对 compatible 用 -mode scores 重传，TestLiveCSVReadback 确认各 5 个唯一评分 ID，未增加观测。[调用树](integrations/evidence/tree.png) · [CSV 对比](integrations/evidence/csv.png) · [多轮实验](integrations/evidence/multi.png)。错误密钥实测 401/rejected，回环不可达为 ErrTransport/unknown，两个服务日志中合成正文标记均为零，四个归档文件 SHA-256 未变。
 
-已移除临时容器、项目卷和凭证。关闭代理后重跑离线比较，Regressed 为 1，唯一回归 TestCompatibility。门禁正确候选退出 0、回归候选退出 1。Go 1.27.5 两模块 test、vet、race 通过，Go 1.26.0 子模块含 race 通过，go mod verify 和 tidy -diff 通过。仓库外从空模块缓存验证已发布根 v0.1.0 + 子模块源码，以及两个模块均用源码的编译运行。未推送、未执行托管 CI、未打标签，远程 v0.2.0 安装需发布后按[发布说明](releases/v0.2.0.md#发布顺序)复验。
+已移除临时容器、项目卷和凭证。关闭代理后重跑离线比较，Regressed 为 1，唯一回归 TestCompatibility。门禁正确候选退出 0、回归候选退出 1。Go 1.27.5 两模块 test、vet、race 通过，Go 1.26.0 子模块含 race 通过，go mod verify 和 tidy -diff 通过。仓库外从空模块缓存验证已发布根 v0.1.0 + 子模块源码，以及两个模块均用源码的编译运行。该阶段仅验证本地源码接入。发布版本验证见[发布与远程安装验收](#发布与远程安装验收)。
 
 ### 实施任务
 
@@ -222,7 +222,20 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 - 自托管 Langfuse 4.107.0 的 Observations v2 和 v3/scores 回读确认，compatible 的 `1081a5622f86fefde2f1c8e27f918365` 和 regression 的 `6f34f799d5f7e06e135ca511f40b209a` 各有 18 个观测、5 条评分。实验用例 ID 均为 `0d0de20caef50ee2fba48416041cb803`。TestCompatibility 从 pass 变为 fail，任务分从 true 变为 false。另验 4 个库存实验的 8 条 Trace、未知用量及已知用量 10 输入 / 15 输出。
 - e58669b 的 TestLiveScores 对 `12acbf2a0c5fadf0dc676d1e45287903` 原位更新 v1 的 instruction，读到 insufficient_evidence → pass，评分仍为 5 条。提交原报告为 v2 后读到 10 个唯一 ID，v1 保留 pass，v2 为 insufficient_evidence，两版任务分均为 true。
 - 错误密钥返回 401/rejected。Web 和 Worker 日志未匹配到合成标记。已移除本次容器、项目卷和凭证，8 个归档及索引文件校验和未变。停服后离线比较输出逐字节一致，`bash scripts/check-offline.sh` 通过。
-- Go 1.27.5 两个模块及 Go 1.26.0 子模块的 test、vet、race 通过。子模块 `go mod verify` 和 `go mod tidy -diff` 通过。未推送、未执行托管 CI、未打标签。
+- Go 1.27.5 两个模块及 Go 1.26.0 子模块的 test、vet、race 通过。子模块 `go mod verify` 和 `go mod tidy -diff` 通过。
+
+### 发布与远程安装验收
+
+2026-12-30，[提交 d51e627](https://github.com/neobinary997/reins/commit/d51e62730c0e81c1f29d1aa8c593a8bc1f81f5c3) 的 [GitHub Actions](https://github.com/neobinary997/reins/actions/runs/52774294748) 全部通过。根模块覆盖 Go 1.22.x 和 stable，子模块覆盖 Go 1.26.x 和 stable。根标签 `v0.2.0` 和子模块标签 `integrations/v0.2.0` 均指向该提交。
+
+使用 Go 1.27.5，在仓库外创建两个独立项目，分别使用空的 `GOMODCACHE` 和 `GOCACHE`，设置 `GOWORK=off`，按[安装发布版本](releases/v0.2.0.md#安装发布版本)执行 `go get`。两个项目都通过 `go mod verify`，随后以 `GOPROXY=off go build -mod=readonly` 编译并运行。用 `go list -m` 和 `go version -m` 核对模块选择和二进制依赖。
+
+| 安装方式 | 解析结果 | 运行结果 |
+| --- | --- | --- |
+| 仅核心 SDK | `reins v0.2.0`，无本地替换 | 导入根包并引用 `reins.New` 的程序正常退出 |
+| 核心 SDK 与集成模块 | 两个模块均为 `v0.2.0`，无本地替换 | OTLP 和 Langfuse 客户端均初始化成功 |
+
+远程安装验证没有发送 Trace 或评分。真实服务回读见[发布前评审复验](#发布前评审复验)。
 
 ### 每次交付前的检查
 

@@ -1,6 +1,6 @@
 # 导出到 OpenTelemetry Collector
 
-适用于已有的终态 [Trace v1](../design.md#trace-v1)。应用决定何时发送，一次 Run 对应一个 OTLP/HTTP Protobuf 请求。实测 Go 1.26.0、1.27.5 和官方 Collector 镜像 `0.140.0`（本次 arm64 容器启动日志显示 `service.version=0.140.1`）。子模块依赖官方 OTLP 消息类型，根模块仍只依赖标准库。源码接入与标签说明见 [v0.2.0](../releases/v0.2.0.md)。
+适用于已有的终态 [Trace v1](../design.md#trace-v1)。应用决定何时发送，一次 Run 对应一个 OTLP/HTTP Protobuf 请求。实测 Go 1.26.0、1.27.5 和官方 Collector 镜像 `0.140.0`（本次 arm64 容器启动日志显示 `service.version=0.140.1`）。子模块依赖官方 OTLP 消息类型，根模块仍只依赖标准库。[安装集成模块](../releases/v0.2.0.md#安装发布版本) · [使用本地源码](../releases/v0.2.0.md#使用源码)
 
 ## 在应用中调用
 
@@ -53,7 +53,7 @@ unset REINS_OTLP_ENDPOINT
 
 - 只构造必要字段。名称默认使用稳定摘要，`Aliases` 只填审核过的名称映射。服务名和别名限 1 到 128 个 ASCII 字母、数字、点、下划线或连字符。摘要用于关联，不能保证低熵名称不可猜测。输入、回复、源码、工具参数与结果、错误原文、任意 Metadata 和 Artifact 均不透传，正文采集开关不影响导出。
 - 非零 32 位十六进制 Run ID 按字节复用，大小写视为同一个 ID。其余用 SHA-256 前 16 字节。固定域为 `reins/otlp/v1`，后接各字段十进制 UTF-8 字节长度、冒号和原字节。历史 ID 的字段是 `run`、原 ID。Span 取前 8 字节，字段为小写 Trace ID、类型及从 1 开始的记录位置路径。根路径为空，步骤和模型用步骤位置，尝试和工具追加斜杠及本层位置。全零摘要末字节设为 1。向量见 [TestHistory](../../integrations/otel/contract_test.go)。
-- 拒绝非终态、缺根时间、父子矛盾、重复记录和非法时间。缺少子记录序号时标示位置并诊断。缺起止时间时保留已有时间点为事件，完全无时间则在最近有时间的祖先上按路径记录计数和安全属性。降级的模型仍保留用量小计和完整性。工具仅在 StartedAt 非零时计为启动。若已知模型结束时间，工具请求和执行时间不得早于该时刻。发布前事件不能证明调用已执行。
+- 拒绝非终态、缺根时间、父子矛盾、重复记录和非法时间。缺少子记录序号时标示位置并诊断。缺起止时间时保留已有时间点为事件，完全无时间则在最近有时间的祖先上按路径记录计数和安全属性。降级的模型仍保留用量小计和完整性。工具仅在 StartedAt 非零时计为启动。若已知模型结束时间，工具请求和执行时间不得早于该时刻。仅凭工具即将启动的事件无法确认工具已执行。
 - 采用 [GenAI 语义约定 v1.37.0](https://github.com/open-telemetry/semantic-conventions/blob/v1.37.0/docs/gen-ai/gen-ai-spans.md) 中的模型、工具名称和 Token 字段。只有逻辑模型 Span 报告完整方向的 `gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens`。包含失败尝试。零值保留，缺口和溢出仅记小计与完整性。根级 `reins.usage.*` 对照 [Summary](../../trace/summary.go)，不能与模型层相加。
 
 ## 处理回执

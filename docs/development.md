@@ -6,8 +6,8 @@
 
 - 新增公开能力时，先从包外写出最短的调用路径。用带 `Output` 的 Go 示例固定默认用法，用测试覆盖失败和中断。新增可选策略时保留原来的示例一起跑，确认旧调用方仍能按原方式使用。参见 [Run](../example_test.go) 和 [RunWith](../run_example_test.go)。
 - 跨包改动先找出数据的生产者、持有者和消费者。例如给 Trace 增加指针或切片时，连同 [Clone](../trace/clone.go)、[汇总](../trace/summary.go)和[旧记录评测](../eval/checks_test.go)一起检查，明确字段缺失时哪些判断仍然成立。
-- Go 模块路径为 `github.com/neobinary997/reins`。按[包与目录](design.md#包与目录)选择代码归属。执行行为测试放在 `internal/loop`，通过根包的公开 API 验证。会话测试与公开示例保留在根包。
-- `go test ./...` 包含[包依赖检查](../architecture_test.go)。它核对设计表中各 SDK 包的模块内直接依赖，排除测试导入和示例应用。新增 SDK 包或调整依赖方向时，同步更新设计表和允许列表。
+- 根模块 `github.com/neobinary997/reins` 保持 Go 1.22 和标准库依赖。OpenTelemetry 和 Langfuse 的适配代码放在独立的 [integrations 模块](../integrations/go.mod)。按[包与目录](design.md#包与目录)选择代码归属。执行行为测试放在 `internal/loop`，通过根包的公开 API 验证。会话测试与公开示例保留在根包。
+- 根目录的 `go test ./...` 包含[包依赖检查](../architecture_test.go)。它核对设计表中根模块各 SDK 包的模块内直接依赖，排除测试导入和示例应用。新增根模块 SDK 包或调整依赖方向时，同步更新设计表和允许列表。
 - 可能阻塞的操作显式传递 `context.Context`。保留可用 `errors.Is` 或 `errors.As` 判断的错误原因。运行已开始时，即使出错也要交还已有结果和 Trace。
 
 ### 验证包依赖
@@ -19,6 +19,26 @@ GOFLAGS="-overlay=/tmp/overlay.json -tags=custom" go test -count=1 -run '^TestSD
 ```
 
 修改检查器或升级 Go 时，运行 `GOFLAGS=-tags=archtest go test -count=1 -run '^TestSDKDependencyBuildContext$' .`。这组[回归测试](../architecture_regression_test.go)会在临时模块中启动多个 Go 进程，默认跳过。
+
+### 验证集成模块
+
+根目录的 `go test ./...` 不进入 `integrations`。在仓库根目录使用 Go 1.26+ 运行以下命令。首次准备依赖需要网络，默认测试只使用本地接收端和合成数据。
+
+```sh
+(
+  set -e
+  cd integrations
+  export GOWORK=off
+  go mod download
+  go mod verify
+  export GOPROXY=off
+  go test ./...
+  go vet ./...
+  go test -race ./...
+)
+```
+
+[CI](../.github/workflows/offline.yml) 用 Go 1.26.x 和 stable 分别检查子模块。上述命令使用子模块声明的已发布根模块版本。跨模块改动可另行[联调两份本地源码](releases/v0.2.0.md#使用源码)。真实服务验收按需执行 [Collector 示例](integrations/opentelemetry.md#本地验收)和 [Langfuse 示例](integrations/langfuse.md#本机复现)。
 
 ## 执行行为测试
 

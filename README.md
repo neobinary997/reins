@@ -1,11 +1,11 @@
 <h1 align="center"><img src="docs/assets/reins.png" width="96" height="96" alt="马头和缰绳组成的字母 R"><br>Reins</h1>
 
 <p align="center"><strong>Run agents in Go. Trace each step. Catch regressions.</strong></p>
-<p align="center"><a href="go.mod">Go 1.22+</a> · 根模块仅依赖标准库 · <a href="docs/releases/v0.2.0.md">v0.2.0</a> · <a href="LICENSE">Apache-2.0</a></p>
+<p align="center"><a href="https://github.com/neobinary997/reins/releases/tag/v0.2.0">v0.2.0</a> · <a href="go.mod">核心 SDK Go 1.22+</a> · <a href="integrations/go.mod">可选集成 Go 1.26+</a> · <a href="LICENSE">Apache-2.0</a></p>
 
 **Reins 是一个可嵌入 Go 应用的 Agent Harness SDK。** 你提供模型和工具，Reins 负责多轮调用、执行控制和会话历史。保存执行轨迹（Trace）和测试报告等证据后，你可以离线复查结果，逐个比较新版 Agent 在哪些任务上有改善，在哪些任务上出现了回归。
 
-[运行示例](#运行示例) · [接入 Go](#在-go-应用里使用-reins) · [从运行到验收](#从运行到验收) · [设计取舍](#设计取舍) · [实验结果](#实验结果) · [文档](#文档与验证)
+[运行示例](#运行示例) · [接入 Go](#在-go-应用里使用-reins) · [从运行到验收](#从运行到验收) · [OpenTelemetry 与 Langfuse](#opentelemetry-与-langfuse) · [设计取舍](#设计取舍) · [实验结果](#实验结果) · [文档](#文档与验证)
 
 ## 运行示例
 
@@ -24,13 +24,11 @@ go run ./examples/coding
 
 **`completed` 表示模型给出了最终答复。应用根据验收结果决定是否接受修复。** 看到 `expected regression detected` 且命令正常退出，说明示例成功检出了第二份修复的回归。
 
-[保存归档并离线比较](examples/coding/README.md#离线比较两份实验) · [在 CI 中拦截回归](examples/coding/README.md#用退出码拦截回归)
-
-可选的 [v0.2.0 集成模块](docs/releases/v0.2.0.md#安装发布版本)（Go 1.26+）能把同一份归档导出到 [OpenTelemetry Collector](docs/integrations/opentelemetry.md)，或在 [Langfuse](docs/integrations/langfuse.md) 对比调用树、检查分和任务分。[查看 CSV 实验对比截图](docs/integrations/evidence/csv.png)
+[保存归档并离线比较](examples/coding/README.md#离线比较两份实验) · [在 CI 中拦截回归](examples/coding/README.md#用退出码拦截回归) · [查看 Langfuse 对比截图](docs/integrations/evidence/csv.png)
 
 ## 在 Go 应用里使用 Reins
 
-在已有 Go 模块中安装 Reins，或[使用本地源码](docs/releases/v0.2.0.md#使用源码)。
+执行 Agent、离线评测和比较实验只需安装核心 SDK。它支持 Go 1.22+，仅依赖标准库。需要把结果导出到外部平台时，见[可选集成](#opentelemetry-与-langfuse)。
 
 ```sh
 go get github.com/neobinary997/reins@v0.2.0
@@ -136,6 +134,23 @@ TestCompatibility pass fail
 
 换验收规则时，可以用已有证据重新评测。换模型或提示词时，需要重新运行任务。[`batch`](docs/batch.md) 支持按样本准备和清理环境、有限并发与多轮比较。效率指标只纳入双方都通过且该项数据完整的配对。
 
+## OpenTelemetry 与 Langfuse
+
+可选的 `integrations` 模块需要 Go 1.26+。在应用项目中运行以下命令，将两个模块都安装到 v0.2.0。
+
+```sh
+go get github.com/neobinary997/reins@v0.2.0 github.com/neobinary997/reins/integrations@v0.2.0
+```
+
+| 用途 | 调用方式 | 示例与指南 |
+| --- | --- | --- |
+| 接入 OpenTelemetry Collector | 用 `otel.Exporter.Export` 通过 OTLP/HTTP 发送终态 Trace | [接入与本地验收](docs/integrations/opentelemetry.md) |
+| 在 Langfuse 查看调用树 | 用 `ExportTrace` 上传一次独立运行 | [4 次模型调用、5 次请求尝试](docs/integrations/evidence/tree.png) |
+| 对比两个版本的回归 | 用 `ExportBatch` 按轮创建 Langfuse 实验，按用例配对 | [复现 CSV 对比](docs/integrations/langfuse.md#本机复现) |
+| 补传评分 | 用 `ExportReport` 发送已有报告的评分，无需重新执行 Agent | [补分与版本规则](docs/integrations/langfuse.md#应用调用) |
+
+只有应用显式调用导出器才会发送数据。默认不上传模型正文、工具参数与结果、评测证据或判定理由。首次向 Langfuse 上传时，按用途选择 `ExportTrace` 或 `ExportBatch`。同一个 Run 后续只补分，避免重复观测。
+
 ## 设计取舍
 
 **为什么 4 步有 5 次请求尝试？** CSV 示例模拟首次请求超时后重试成功。一次模型决策及其工具调用算一个 Step，适配器报告的每次请求各记一个 Attempt。内核与内置 OpenAI 适配器均不自动重试。[尝试记录](internal/loop/attempt.go) · [重试与离线重评测试](internal/loop/attempt_test.go)
@@ -159,13 +174,14 @@ TestCompatibility pass fail
 
 ## 文档与验证
 
+- **安装与升级**　[v0.2.0 发布说明](docs/releases/v0.2.0.md) · [使用本地源码](docs/releases/v0.2.0.md#使用源码) · [更新日志](CHANGELOG.md)
 - **接入应用**　[自定义模型与工具](docs/execution.md#接入自定义模型和工具) · [会话与历史](docs/execution.md#会话与历史快照) · [审批与跨进程恢复](docs/checkpoints.md)
 - **验证结果**　[离线评测](docs/evaluation.md) · [实验比较](docs/experiments.md) · [批量执行](docs/batch.md) · [示例性能实测](docs/performance-results.md)
-- **了解实现**　[架构原则](docs/principles.md) · [包与目录](docs/design.md#包与目录) · [开发指南](docs/development.md) · [兼容性约定](docs/execution.md#兼容性) · [更新日志](CHANGELOG.md)
+- **了解实现**　[架构原则](docs/principles.md) · [包与目录](docs/design.md#包与目录) · [开发指南](docs/development.md) · [兼容性约定](docs/execution.md#兼容性)
 
 文件工具、Docker 隔离和验收规则由应用提供。Trace [默认省略正文](docs/execution.md#保存证据)，[检查点](docs/checkpoints.md#存储与故障边界)包含原始上下文，请限制存储访问。
 
-在仓库根目录运行 `go test ./...` 执行默认测试，运行 `bash scripts/check-offline.sh` 复验 [CI 回归检查](.github/workflows/offline.yml)。两者均可离线执行。根目录测试不进入嵌套模块。检查可选集成时另执行 `(cd integrations && go mod download && GOPROXY=off go test ./...)`。
+在仓库根目录运行 `go test ./...` 测试核心 SDK，运行 `bash scripts/check-offline.sh` 复验 [CI 回归检查](.github/workflows/offline.yml)。两者均可离线执行。根目录测试不进入嵌套模块，见[单独验证集成模块](docs/development.md#验证集成模块)。
 
 ## Roadmap
 

@@ -1,6 +1,6 @@
 # 在 Langfuse 查看运行和回归
 
-[安装子模块](../releases/v0.2.0.md) 后导入 `github.com/neobinary997/reins/integrations/langfuse`。实测 Go 1.26.0、1.27.5 和自托管 Langfuse OSS 4.107.0，OpenAPI 4。Cloud 和旧版认证未验证。调用方选择独立 Trace 或实验路径，**同一个 Run 只首次上传一次**。重复发送在该版本会产生重复观测。
+按[安装说明](../releases/v0.2.0.md#安装发布版本)安装集成模块后，导入 `github.com/neobinary997/reins/integrations/langfuse`。实测 Go 1.26.0、1.27.5 和自托管 Langfuse OSS 4.107.0，OpenAPI 4。Cloud 和旧版认证未验证。**同一个 Run 在同一个项目中只上传一次 Trace**。首次上传时选择独立 Trace 或实验，后续通过 `ExportReport` 补分。重复上传 Trace 在该版本会产生重复观测。
 
 ## 本机复现
 
@@ -22,9 +22,9 @@ go run ./examples/coding -out "$out"
 )
 ```
 
-用 `$lf/.env` 中的 LANGFUSE_INIT_USER_EMAIL 和 LANGFUSE_INIT_USER_PASSWORD 登录 [本机项目](http://127.0.0.1:13307/project/reins-demo/experiments)。不要将环境文件、密钥或完整服务日志放入仓库。选中 compatible 和 regression，点击 Compare，将 compatible 设为 Baseline。两条记录各有 18 个观测、5 条评分。TestCSV 都通过，TestCompatibility 从通过变为失败，任务分从 1 降至 0。删除实验或换新归档后再做首次上传。
+用 `$lf/.env` 中的 LANGFUSE_INIT_USER_EMAIL 和 LANGFUSE_INIT_USER_PASSWORD 登录 [本机项目](http://127.0.0.1:13307/project/reins-demo/experiments)。不要将环境文件、密钥或完整服务日志放入仓库。选中 compatible 和 regression，点击 Compare，将 compatible 设为 Baseline。两条记录各有 18 个观测、5 条评分。TestCSV 都通过，TestCompatibility 从通过变为失败，任务分从 1 降至 0。再次演示时使用新生成的归档。
 
-[回归对比截图](evidence/csv.png) · [调用树截图](evidence/tree.png) · [多轮配对截图](evidence/multi.png) · [本次实测摘要](../otel-langfuse-plan.md#最终演示脚本与判定)
+[回归对比截图](evidence/csv.png) · [调用树截图](evidence/tree.png) · [多轮配对截图](evidence/multi.png) · [实测结果](../otel-langfuse-plan.md#发布前评审复验)
 
 只验多轮入口时，在子模块运行 `REINS_LANGFUSE_LIVE=1 go test -count=1 -v -run TestLiveExperiments ./langfuse`。它用真实 batch.Run 与预设库存模型创建四个实验、八条独立 Trace，并用 experiment-items 查询每个用例。要单独验收 Trace 和补分，请另生成全新 CSV 归档，将 REINS_CSV_RUN 设为 compatible 对应的 Run JSON，再运行 `REINS_LANGFUSE_LIVE=1 go test -count=1 -v -run 'TestLiveTrace|TestLiveScores' ./langfuse`。TestLiveScores 在内存中将 v1 的 instruction 诊断分从 insufficient_evidence 改成 pass，等相同 ID 的新值可见且仍为 5 条，再用原报告提交 v2，核对两个版本共 10 条及任务分不变。查询最多等待 90 秒，超时报告最后的可见数量。启动脚本将 Compose 就绪等待限制在 180 秒，之后最多进行 60 次健康检查。
 

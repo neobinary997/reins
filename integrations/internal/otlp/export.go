@@ -124,7 +124,9 @@ func (e *Exporter) Send(ctx context.Context, req *collector.ExportTraceServiceRe
 	}
 	if p := resp.PartialSuccess; p != nil {
 		switch {
-		case p.RejectedSpans < 0 || p.RejectedSpans > int64(out.Spans):
+		// A wrong wire type is retained as an unknown field and can leave
+		// rejected_spans at its default zero. Apply the outer receipt policy here too.
+		case len(p.ProtoReflect().GetUnknown()) != 0 || p.RejectedSpans < 0 || p.RejectedSpans > int64(out.Spans):
 			out.State = Unknown
 			return out, ErrResponse
 		case p.RejectedSpans > 0:

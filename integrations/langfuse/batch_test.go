@@ -285,3 +285,26 @@ func TestBatchCancel(t *testing.T) {
 		t.Fatal(err, calls.Load())
 	}
 }
+
+func TestBatchMalformedTraceReceipt(t *testing.T) {
+	var scores atomic.Int32
+	c := batchClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/public/scores" {
+			scores.Add(1)
+			accepted(w)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		// partial_success.rejected_spans encoded as a string instead of int64.
+		w.Write([]byte{0x0a, 3, 0x0a, 1, '1'})
+	})
+	out, err := c.ExportBatch(t.Context(), batchFixture(t))
+	if !errors.Is(err, otel.ErrResponse) || out.Sent != 0 || out.Failed != 3 || scores.Load() != 0 {
+		t.Fatalf("err=%v sent=%d failed=%d scores=%d", err, out.Sent, out.Failed, scores.Load())
+	}
+	for _, s := range out.Samples {
+		if !s.Missing && (s.Trace.State != otel.Unknown || !errors.Is(s.Err, otel.ErrResponse)) {
+			t.Error(s.Trace.State, s.Err)
+		}
+	}
+}

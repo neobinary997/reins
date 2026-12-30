@@ -143,6 +143,7 @@ func TestResponseAndRedaction(t *testing.T) {
 		state otel.State
 		err   error
 	}{
+		{200, []byte{0x0a, 0}, otel.Accepted, nil},
 		{200, nil, otel.Accepted, nil}, {200, partial(0), otel.Warning, nil}, {200, partial(1), otel.Partial, otel.ErrPartial}, {200, partial(9), otel.Unknown, otel.ErrResponse},
 		{401, nil, otel.Rejected, otel.HTTPError(401)}, {413, nil, otel.Rejected, otel.ErrSize}, {429, nil, otel.Rejected, otel.HTTPError(429)}, {503, nil, otel.Unknown, otel.HTTPError(503)},
 		{200, []byte{0xff}, otel.Unknown, otel.ErrResponse}, {200, make([]byte, 1<<20+1), otel.Unknown, otel.ErrSize}, {0, nil, otel.Unknown, context.DeadlineExceeded},

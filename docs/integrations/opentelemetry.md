@@ -58,7 +58,7 @@ unset REINS_OTLP_ENDPOINT
 
 ## 处理回执
 
-[OTLP](https://opentelemetry.io/docs/specs/otlp/) 的 HTTP 200 仍需解码。单条请求限 4 MiB，响应限 1 MiB。不自动重试、不跟随重定向。
+[OTLP](https://opentelemetry.io/docs/specs/otlp/) 的 HTTP 200 仍需解码。响应或其 `partial_success` 中存在无法识别的 Protobuf 字段时，返回 `Unknown` 和 `ErrResponse`，该样本不自动发送评分。单条请求限 4 MiB，响应限 1 MiB。不自动重试、不跟随重定向。
 
 | State | 含义和操作 |
 | --- | --- |

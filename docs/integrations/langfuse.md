@@ -26,7 +26,7 @@ go run ./examples/coding -out "$out"
 
 [回归对比截图](evidence/csv.png) · [调用树截图](evidence/tree.png) · [多轮配对截图](evidence/multi.png) · [本次实测摘要](../otel-langfuse-plan.md#最终演示脚本与判定)
 
-只验多轮入口时，在子模块运行 `REINS_LANGFUSE_LIVE=1 go test -count=1 -v -run TestLiveExperiments ./langfuse`。它用真实 batch.Run 与预设库存模型创建四个实验、八条独立 Trace，并用 experiment-items 查询每个用例。要单独验收 Trace 和补分，请另生成全新 CSV 归档，将 REINS_CSV_RUN 设为 compatible 对应的 Run JSON，再运行 `REINS_LANGFUSE_LIVE=1 go test -count=1 -v -run 'TestLiveTrace|TestLiveScores' ./langfuse`。查询最多等待 90 秒，超时报告最后的可见数量。启动脚本将 Compose 就绪等待限制在 180 秒，之后最多进行 60 次健康检查。
+只验多轮入口时，在子模块运行 `REINS_LANGFUSE_LIVE=1 go test -count=1 -v -run TestLiveExperiments ./langfuse`。它用真实 batch.Run 与预设库存模型创建四个实验、八条独立 Trace，并用 experiment-items 查询每个用例。要单独验收 Trace 和补分，请另生成全新 CSV 归档，将 REINS_CSV_RUN 设为 compatible 对应的 Run JSON，再运行 `REINS_LANGFUSE_LIVE=1 go test -count=1 -v -run 'TestLiveTrace|TestLiveScores' ./langfuse`。TestLiveScores 在内存中将 v1 的 instruction 诊断分从 insufficient_evidence 改成 pass，等相同 ID 的新值可见且仍为 5 条，再用原报告提交 v2，核对两个版本共 10 条及任务分不变。查询最多等待 90 秒，超时报告最后的可见数量。启动脚本将 Compose 就绪等待限制在 180 秒，之后最多进行 60 次健康检查。
 
 ## 应用调用
 

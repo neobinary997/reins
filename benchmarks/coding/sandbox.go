@@ -88,7 +88,7 @@ func dockerArgs(root, pkg, filter string) []string {
 func dockerTest(parent context.Context, root, pkg, filter string) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(parent, 165*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", dockerArgs(root, pkg, filter)...)
+	cmd := benchmarkCommand(ctx, "", "docker", dockerArgs(root, pkg, filter)...)
 	cmd.WaitDelay = 3 * time.Second
 	out := reportBuffer{cancel: cancel}
 	cmd.Stdout = &out
@@ -123,7 +123,7 @@ func removeContainer(root string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := exec.CommandContext(ctx, "docker", "rm", "-f", id).Run(); err != nil {
+	if err := benchmarkCommand(ctx, "", "docker", "rm", "-f", id).Run(); err != nil {
 		return fmt.Errorf("remove test container %s: %w", id, err)
 	}
 	return nil

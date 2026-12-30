@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -23,10 +24,20 @@ type workspace struct {
 	files map[string]string
 }
 
+// Do not forward model credentials to Git or the Docker client. Filtering
+// per command also leaves the caller's environment intact across runs.
+func benchmarkCommand(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, "DASHSCOPE_API_KEY=") || strings.HasPrefix(entry, "DASHSCOPE_BASE_URL=")
+	})
+	return cmd
+}
+
 func (spec task) workspace(ctx context.Context, repo string) (*workspace, error) {
 	args := []string{"archive", "--format=tar", spec.Fix + "^", "--", "go.mod"}
-	cmd := exec.CommandContext(ctx, "git", append(args, spec.Paths...)...)
-	cmd.Dir = repo
+	cmd := benchmarkCommand(ctx, repo, "git", append(args, spec.Paths...)...)
 	data, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {

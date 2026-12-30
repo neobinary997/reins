@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -43,8 +42,7 @@ func installAcceptance(ctx context.Context, dir, work, pkg string) error {
 }
 
 func applyPatch(ctx context.Context, work string, data []byte) error {
-	cmd := exec.CommandContext(ctx, "git", "apply", "--unidiff-zero", "-")
-	cmd.Dir = work
+	cmd := benchmarkCommand(ctx, work, "git", "apply", "--unidiff-zero", "-")
 	cmd.Stdin = strings.NewReader(string(data))
 	err := cmd.Run()
 	if ctx.Err() != nil {

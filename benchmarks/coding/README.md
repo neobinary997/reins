@@ -1,6 +1,6 @@
 # Coding Agent 历史缺陷任务
 
-每道题从 Reins 的真实修复提交提取。可以在宿主机复验可信的历史对照，也可以在 Docker 中让预设模型调用工具完成修复，再逐题比较两批结果。预设模型使用已知答案，结果只验证执行和评测流程。
+每道题从 Reins 的真实修复提交提取。可在宿主机复验可信的历史对照，或让 Agent 使用文件工具修改历史快照，再在 Docker 中运行测试。预设模型使用已知答案，结果只验证执行和评测流程。[百炼实测](#用百炼运行真实模型)由模型根据题面和工具反馈自行修复。
 
 ## 运行和归档实验
 
@@ -17,13 +17,30 @@ go build -o "$out/codingbench" ./cmd/codingbench
 
 预期两批各有 3 个可判定的样本。参考修复全部通过，不完整修复全部失败。比较按基线到候选的顺序输出三行 `change=regressed acceptance_tests=pass->fail`，汇总中 `pairs=3`、`regressed=3`、`inconclusive=0`。
 
+### 用百炼运行真实模型
+
+需要与上面相同的本地 Git 历史、Docker 和镜像。先构建命令行工具，再通过环境变量设置 `DASHSCOPE_BASE_URL` 和 `DASHSCOPE_API_KEY`。地址使用可信的百炼工作空间 OpenAI 兼容地址，保留末尾的 `/compatible-mode/v1`。请勿把密钥写入配置、命令行参数或版本库。
+
+```sh
+out=$(mktemp -d)
+go build -o "$out/codingbench" ./cmd/codingbench
+# Set DASHSCOPE_BASE_URL and DASHSCOPE_API_KEY in the environment before running.
+"$out/codingbench" run -live -config benchmarks/coding/configs/deepseek.json -out "$out/live.json"
+"$out/codingbench" summary "$out/live.json"
+```
+
+**只有同时指定 `-live` 和 `model` 才允许外部调用，可能产生费用。** 题面、[系统提示](live.go)、工具定义和工具反馈会发给模型，包括模型读取的历史源码和公开测试诊断。请先确认可以发送这些内容。模型看不到参考答案、回归补丁或独立验收结果。Git 和 Docker 子进程不继承这两个环境变量。
+
+[真实模型配置](configs/deepseek.json)默认串行一轮。每题最多 20 步、5 分钟，三题合计最多 60 次模型调用，适配器不自动重试。实际 Token 用量取决于各轮上下文和生成内容，步数限制无法保证费用上限。模型请求失败时保留未知结论，有 HTTP 状态时显示状态码。重跑会新建批次，离线查看和比较无需密钥。
+
 ### 实验配置
 
-复制[参考修复](configs/reference.json)或[不完整修复](configs/regression.json)的 JSON 文件即可调整实验。五个字段均需显式指定。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。
+复制[参考修复](configs/reference.json)、[不完整修复](configs/regression.json)或[真实模型](configs/deepseek.json)的 JSON 文件即可调整实验。`scripted` 和 `model` 必须二选一，其余四个字段均必填。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。
 
 | 字段 | 示例 | 含义 |
 | --- | --- | --- |
 | `scripted` | `"reference"` | 预设答案，支持 `reference`、`regression`。对应批次的 `Variant` 带 `scripted-` 前缀 |
+| `model` | `"deepseek-v4.1-flash-1017"` | 百炼模型编码。`Variant` 记录百炼、模型编码和系统提示版本 `coding-v1`，变更系统提示时需更新版本 |
 | `repeats` | `1` | 整套任务的总轮数 |
 | `parallelism` | `2` | 同一轮最多并发的样本数 |
 | `maxSteps` | `20` | 单次 Agent 运行的步数上限 |
@@ -39,7 +56,7 @@ go build -o "$out/codingbench" ./cmd/codingbench
 
 [归档](archive.go)为单个 JSON 文件，包含 `version`、`config` 和 [`batch`](../../docs/batch.md#多轮归档)。它保存完整样本计划、执行状态、Run ID、停止原因、出错阶段和已有报告。先写入同目录私有临时文件，再用硬链接发布，要求输出文件系统支持硬链接。不会覆盖已有文件。
 
-默认省略题面、Trace、外部证据和错误原文。需要排查时给 `run` 加 `-inputs`，按 Run ID 另外在同一文件的 `inputs` 中保留已取得的 `eval.Input`，含题面、默认采集范围内的 Trace 和原始测试报告。**这可能包含隐藏验收内容和源码片段，请勿提交或公开分享。** 离线命令验证输入归属，按已保存的报告统计，不重新调用模型、工具或检查函数。
+默认省略题面、Trace、外部证据和错误原文。需要排查时给 `run` 加 `-inputs`，按 Run ID 另外在同一文件的 `inputs` 中保留已取得的 `eval.Input`，含题面、默认采集范围内的 Trace 和原始测试报告。**这可能包含工作空间主机名、隐藏验收内容和源码片段，请勿提交或公开分享。** 离线命令验证输入归属，按已保存的报告统计，不重新调用模型、工具或检查函数。
 
 ## 用 Agent 比较两批修复
 

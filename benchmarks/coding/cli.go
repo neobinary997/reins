@@ -14,14 +14,16 @@ import (
 
 	"github.com/neobinary997/reins/batch"
 	"github.com/neobinary997/reins/eval"
+	"github.com/neobinary997/reins/providers/openai"
 )
 
 const usage = `Usage:
-  codingbench run -config CONFIG.json -out NEW.json [-inputs] [-json]
+  codingbench run -config CONFIG.json -out NEW.json [-live] [-inputs] [-json]
   codingbench summary [-json] ARCHIVE.json
   codingbench compare [-json] BASELINE.json CANDIDATE.json
 
 Run from the repository root with Docker and the pinned Git history.
+-live allows billable calls using DASHSCOPE_BASE_URL and DASHSCOPE_API_KEY.
 -inputs includes task text, traces and private test evidence in the archive.
 Summary and compare read saved reports offline. -json prints SDK statistics.
 `
@@ -46,11 +48,12 @@ func RunCLI(ctx context.Context, repo string, args []string, out io.Writer) erro
 	flags.SetOutput(io.Discard)
 	asJSON := flags.Bool("json", false, "print JSON statistics")
 	var config, path string
-	var inputs bool
+	var inputs, live bool
 	if args[0] == "run" {
 		flags.StringVar(&config, "config", "", "experiment configuration")
 		flags.StringVar(&path, "out", "", "new archive path")
 		flags.BoolVar(&inputs, "inputs", false, "include private evaluation inputs")
+		flags.BoolVar(&live, "live", false, "allow billable model requests")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -64,7 +67,7 @@ func RunCLI(ctx context.Context, repo string, args []string, out io.Writer) erro
 		if flags.NArg() != 0 || config == "" || path == "" {
 			return errors.New(usage)
 		}
-		return runExperiment(ctx, repo, config, path, inputs, *asJSON, out)
+		return runExperiment(ctx, repo, config, path, live, inputs, *asJSON, out)
 	case "summary":
 		if flags.NArg() != 1 {
 			return errors.New(usage)
@@ -94,7 +97,7 @@ func RunCLI(ctx context.Context, repo string, args []string, out io.Writer) erro
 	}
 }
 
-func runExperiment(ctx context.Context, repo, config, path string, inputs, asJSON bool, out io.Writer) error {
+func runExperiment(ctx context.Context, repo, config, path string, live, inputs, asJSON bool, out io.Writer) error {
 	var cfg experimentConfig
 	if err := readJSON(config, &cfg); err != nil {
 		return err
@@ -102,6 +105,15 @@ func runExperiment(ctx context.Context, repo, config, path string, inputs, asJSO
 	opts, err := cfg.options()
 	if err != nil {
 		return err
+	}
+	runner := codingRunner{repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps}
+	if live != (cfg.Model != "") {
+		return errors.New("model configurations require -live, scripted configurations forbid it")
+	}
+	if live {
+		if err := runner.useBailian(cfg.Model); err != nil {
+			return err
+		}
 	}
 	if _, err := os.Lstat(path); err == nil {
 		return fmt.Errorf("archive %s: %w", path, os.ErrExist)
@@ -116,7 +128,6 @@ func runExperiment(ctx context.Context, repo, config, path string, inputs, asJSO
 		return err
 	}
 	opts.ID = fmt.Sprintf("%s-%x", opts.Variant, id)
-	runner := codingRunner{repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps}
 	result, runErr := runner.run(ctx, opts)
 	if len(result.Samples) == 0 {
 		return runErr
@@ -126,6 +137,12 @@ func runExperiment(ctx context.Context, repo, config, path string, inputs, asJSO
 	}
 	for _, s := range result.Samples {
 		if s.Status != batch.Completed || s.Outcome == eval.CaseUnknown || (s.Report != nil && len(s.Report.Errors) != 0) {
+			for _, stage := range s.Errors {
+				var httpErr *openai.HTTPError
+				if errors.As(stage.Err, &httpErr) {
+					runErr = errors.Join(runErr, httpErr)
+				}
+			}
 			runErr = errors.Join(runErr, fmt.Errorf("incomplete evaluation, inspect %s with codingbench summary", path))
 			break
 		}
@@ -152,6 +169,11 @@ func printSummary(out io.Writer, result batch.Result, asJSON bool) error {
 			fmt.Fprintf(&b, " error_stage=%s", e.Stage)
 		}
 		if sample.Report != nil {
+			stats := sample.Report.Summary
+			fmt.Fprintf(&b, " steps=%d attempts=%d tools=%d", stats.Steps, stats.Attempts, stats.ToolsStarted)
+			if u := stats.Usage; u.InputComplete && u.OutputComplete {
+				fmt.Fprintf(&b, " input_tokens=%d output_tokens=%d", u.InputTokens, u.OutputTokens)
+			}
 			for _, check := range sample.Report.Results {
 				fmt.Fprintf(&b, " %s=%s", check.Name, check.Status)
 			}

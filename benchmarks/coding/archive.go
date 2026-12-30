@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"time"
 
@@ -17,7 +18,8 @@ import (
 // Make each experiment specify its entire budget. Neither CLI defaults nor
 // changes to the runner's defaults should change a saved configuration.
 type experimentConfig struct {
-	Scripted    string `json:"scripted"`
+	Scripted    string `json:"scripted,omitempty"`
+	Model       string `json:"model,omitempty"`
 	Repeats     int    `json:"repeats"`
 	Parallelism int    `json:"parallelism"`
 	MaxSteps    int    `json:"maxSteps"`
@@ -28,19 +30,27 @@ type experimentConfig struct {
 func (c *experimentConfig) UnmarshalJSON(data []byte) error {
 	var cfg experimentConfig
 	fields := map[string]any{
-		"scripted": &cfg.Scripted, "repeats": &cfg.Repeats, "parallelism": &cfg.Parallelism,
+		"scripted": &cfg.Scripted, "model": &cfg.Model, "repeats": &cfg.Repeats, "parallelism": &cfg.Parallelism,
 		"maxSteps": &cfg.MaxSteps, "timeout": &cfg.Timeout,
 	}
-	if arguments(data, fields) != nil {
-		return errors.New("invalid configuration: expected scripted, repeats, parallelism, maxSteps and timeout exactly once")
+	if arguments(data, fields) != nil || len(fields) != 1 || (fields["model"] == nil && fields["scripted"] == nil) {
+		return errors.New("invalid configuration: specify either scripted or model, plus repeats, parallelism, maxSteps and timeout exactly once")
 	}
 	*c = cfg
 	return nil
 }
 
+var modelCode = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
 func (c experimentConfig) options() (batch.Options, error) {
-	if c.Scripted != "reference" && c.Scripted != "regression" {
-		return batch.Options{}, errors.New("scripted must be reference or regression")
+	var variant string
+	switch {
+	case c.Model == "" && (c.Scripted == "reference" || c.Scripted == "regression"):
+		variant = "scripted-" + c.Scripted
+	case c.Scripted == "" && modelCode.MatchString(c.Model):
+		variant = "bailian-" + c.Model + "-coding-v1"
+	default:
+		return batch.Options{}, errors.New("expected scripted reference/regression or a valid model code")
 	}
 	if c.Repeats < 1 || c.Parallelism < 1 || c.MaxSteps < 1 {
 		return batch.Options{}, errors.New("repeats, parallelism and maxSteps must be positive")
@@ -49,7 +59,7 @@ func (c experimentConfig) options() (batch.Options, error) {
 	if err != nil || timeout <= 0 {
 		return batch.Options{}, errors.New("timeout must be a positive duration such as 5m")
 	}
-	return batch.Options{Variant: "scripted-" + c.Scripted, Repeats: c.Repeats, Parallelism: c.Parallelism, Timeout: timeout}, nil
+	return batch.Options{Variant: variant, Repeats: c.Repeats, Parallelism: c.Parallelism, Timeout: timeout}, nil
 }
 
 type experimentArchive struct {

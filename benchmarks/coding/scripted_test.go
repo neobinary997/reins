@@ -66,6 +66,14 @@ fi
 			}
 			call := reply.Calls[0]
 			if name == "run_tests" {
+				// A failing test is a valid measurement of the scripted edit.
+				req.Messages = append(req.Messages, reins.Message{Result: &reins.ToolResult{
+					CallID: call.ID, Content: "Tests failed.", ErrorKind: "tool_error",
+				}})
+				last, err := model.Generate(ctx, req)
+				if err != nil || last.FinishReason != reins.FinishStop || last.Text != "Tests failed." {
+					t.Fatalf("failed test became a model error: %+v %v", last, err)
+				}
 				break
 			}
 			content, err := executeFileTool(ctx, w, name, string(call.Arguments))

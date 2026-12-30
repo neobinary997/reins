@@ -102,10 +102,13 @@ func repairModel(prompt string, edits []scriptedEdit) reins.Model {
 			}
 		} else {
 			r := last.Result
-			if r.ErrorKind != "" {
-				return reins.Reply{}, fmt.Errorf("%s failed: %s", r.CallID, r.Content)
-			}
 			switch {
+			case i == len(edits) && r.CallID == "tests":
+				// The script is finished even if the edit fails public tests.
+				// Sandbox faults cancel the run before this model call.
+				return reins.Reply{FinishReason: reins.FinishStop, Text: r.Content}, nil
+			case r.ErrorKind != "":
+				return reins.Reply{}, fmt.Errorf("%s failed: %s", r.CallID, r.Content)
 			case i < len(edits) && r.CallID == fmt.Sprintf("read-%d", i):
 				edit := edits[i]
 				if r.Content != edit.before {
@@ -115,8 +118,6 @@ func repairModel(prompt string, edits []scriptedEdit) reins.Model {
 				return toolCall(fmt.Sprintf("edit-%d", i), "edit_file", string(args)), err
 			case i < len(edits) && r.CallID == fmt.Sprintf("edit-%d", i):
 				i++
-			case i == len(edits) && r.CallID == "tests":
-				return reins.Reply{FinishReason: reins.FinishStop, Text: r.Content}, nil
 			default:
 				return reins.Reply{}, fmt.Errorf("unexpected tool result %q", r.CallID)
 			}

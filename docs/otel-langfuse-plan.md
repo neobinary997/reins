@@ -23,7 +23,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 | --- | --- | --- | --- |
 | M1 | 通用 OTLP 导出器 | 标准 Collector 还原调用树，重试、用量和错误不失真 | 已通过 |
 | M2 | Langfuse Trace 适配 | 本地实例可查完整执行过程，默认无正文 | 已通过 |
-| M3 | Langfuse Scores | 检查结果正确关联，可独立补传，不重复计分 | 未开始 |
+| M3 | Langfuse Scores | 检查结果正确关联，可独立补传，不重复计分 | 已通过 |
 | M4 | Langfuse Experiments | 两组配置按相同用例对齐，多轮不覆盖 | 未开始 |
 | M5 | 示例、CI、文档与发布准备 | 从干净环境复现 CSV 回归，验证两个 Go 模块 | 未开始 |
 
@@ -96,7 +96,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ## M2　Langfuse 执行轨迹
 
-**验证记录**　Docker 29.8.2，使用 [隔离脚本](../integrations/testdata/langfuse.sh) 启动 OSS 4.107.0，OpenAPI 4。加载临时 client.env，设置 REINS_LANGFUSE_LIVE=1 和 REINS_CSV_RUN 后在子模块执行 `go test -count=1 -run TestLiveTrace -v ./langfuse`。为避免重复写入，每次使用新的合成 Run ID。Observations v2 回读 3734dc7b843f148db1af4d69d6c872d3 与 57a76f3e9f2e92a8965c9bcff36f607f，各 1 agent、4 generation、9 span、4 tool、1 次请求错误，父链正确。前者用量空，后者输入 10、输出 15，UI 显示 25 tokens 和失败重试。开启合成正文后平台无输入输出，Web/Worker 日志标记计数为零。非空请求实际返回 JSON 队列凭据，重复发送会出现重复观测。只验证自托管 Bearer，未验证 Cloud。停服后的完整离线复验见 M5。
+**验证记录**　提交 4bc026a。Docker 29.8.2，使用 [隔离脚本](../integrations/testdata/langfuse.sh) 启动 OSS 4.107.0，OpenAPI 4。加载临时 client.env，设置 REINS_LANGFUSE_LIVE=1 和 REINS_CSV_RUN 后在子模块执行 `go test -count=1 -run TestLiveTrace -v ./langfuse`。为避免重复写入，每次使用新的合成 Run ID。Observations v2 回读 3734dc7b843f148db1af4d69d6c872d3 与 57a76f3e9f2e92a8965c9bcff36f607f，各 1 agent、4 generation、9 span、4 tool、1 次请求错误，父链正确。前者用量空，后者输入 10、输出 15，UI 显示 25 tokens 和失败重试。开启合成正文后平台无输入输出，Web/Worker 日志标记计数为零。非空请求实际返回 JSON 队列凭据，重复发送会出现重复观测。只验证自托管 Bearer，未验证 Cloud。停服后的完整离线复验见 M5。
 
 ### 实施任务
 
@@ -114,12 +114,16 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ## M3　评分同步与历史补传
 
+**验证记录**　4.107.0 实例的 /api/openapi.yaml 指明 POST /api/public/scores 使用数组，202 为异步接收，207 只保证计数和消息。同一 ID 更新还必须复用 timestamp。固定使用原 Run 结束时间（毫秒），报告单传须显式传同一时间。每请求一分避免猜测拒收对象，不发送理由。相同版本更新已列出的成绩，省略项不动。分名使用固定前缀和最多 128 字符别名或摘要。
+
+沿用 M2 环境执行 `go test -count=1 -run TestLiveScores -v ./langfuse`。使用 compatible 磁盘报告，v3/scores 按 Trace 查询并比对每个 ID、关联和值。v1 首次 5 条，重复仍 5 条，v2 后 10 条。检查错误、诊断证据不足、部分拒收及超时通过本地测试。根模块 TestCodingAgent 复验正反例及缺失和损坏证据。
+
 ### 实施任务
 
-- [ ] 按 [Scores API](https://langfuse.com/docs/evaluation/evaluation-methods/scores-via-sdk) 和目标实例的 API 规范核对 `POST /api/public/scores`、认证、数组请求体、返回项与长度限制。直接从 `eval.Report` 生成评分，沿用 M1 的 Trace ID 规则。禁止重评或重新执行作为上传的隐式步骤。
-- [ ] 对每个检查生成一个分类分。使用独立命名空间区分检查和任务级成绩。校验 RunID、CaseID、检查名、别名冲突、重复结果和结果与错误重名。若同时提供索引或 Trace，先核验其归属。
-- [ ] 评分 ID 由稳定的 Run 标识、评分层级、检查名及评测版本确定。相同输入重传沿用 ID，规则变更显式换版本。相同版本内容冲突要有明确的覆盖或拒绝规则，保留原始本地证据。报告缺失或取消导致的部分报告不得清空其余检查。
-- [ ] 报告独立导出只给检查打分。任务总分从明确的必选规则与 [Experiment.Outcomes](../eval/compare.go) 或有效批次结论取得。保留执行停止原因、检查错误、任务结论三个维度。
+- [x] 按 [Scores API](https://langfuse.com/docs/evaluation/evaluation-methods/scores-via-sdk) 和目标实例的 API 规范核对 `POST /api/public/scores`、认证、数组请求体、返回项与长度限制。直接从 `eval.Report` 生成评分，沿用 M1 的 Trace ID 规则。禁止重评或重新执行作为上传的隐式步骤。
+- [x] 对每个检查生成一个分类分。使用独立命名空间区分检查和任务级成绩。校验 RunID、CaseID、检查名、别名冲突、重复结果和结果与错误重名。若同时提供索引或 Trace，先核验其归属。
+- [x] 评分 ID 由稳定的 Run 标识、评分层级、检查名及评测版本确定。相同输入重传沿用 ID，规则变更显式换版本。相同版本内容冲突要有明确的覆盖或拒绝规则，保留原始本地证据。报告缺失或取消导致的部分报告不得清空其余检查。
+- [x] 报告独立导出只给检查打分。任务总分从明确的必选规则与 [Experiment.Outcomes](../eval/compare.go) 或有效批次结论取得。保留执行停止原因、检查错误、任务结论三个维度。
 
 | 来源 | 平台表达 | 验收断言 |
 | --- | --- | --- |
@@ -129,9 +133,9 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ### 验收
 
-- [ ] 对相同 Run 先发 Trace、再从磁盘读报告补分。平台上评分归属正确，调用模型和工具的次数保持不变。重复提交同一报告后，按 ID 回读核对分数数量及值。换评测版本后能区分两份结果。
-- [ ] 用 CSV 正反例验证两个必选项。再分别移除独立测试证据、损坏报告、保留诊断项证据不足，验证证据不足、检查器异常和任务失败互不混淆。一个必选项明确失败、另一个未知时遵循 Reins 原有判定。
-- [ ] 模拟一部分评分失败、超时后结果未知及错误 RunID。保留成功项，精确报告可定位的失败项。若只能确认请求级状态，明确标记待核对，不能把 HTTP 接收成功当作平台已可查询。
+- [x] 对相同 Run 先发 Trace、再从磁盘读报告补分。平台上评分归属正确，调用模型和工具的次数保持不变。重复提交同一报告后，按 ID 回读核对分数数量及值。换评测版本后能区分两份结果。
+- [x] 用 CSV 正反例验证两个必选项。再分别移除独立测试证据、损坏报告、保留诊断项证据不足，验证证据不足、检查器异常和任务失败互不混淆。一个必选项明确失败、另一个未知时遵循 Reins 原有判定。
+- [x] 模拟一部分评分失败、超时后结果未知及错误 RunID。保留成功项，精确报告可定位的失败项。若只能确认请求级状态，明确标记待核对，不能把 HTTP 接收成功当作平台已可查询。
 
 ## M4　批量实验与逐例比较
 

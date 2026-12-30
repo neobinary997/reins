@@ -145,3 +145,59 @@ func TestLiveTrace(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveScores(t *testing.T) {
+	c, ctx := live(t)
+	r, _ := csvRecord(t)
+	if _, err := c.ExportTrace(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	_, report := csvRecord(t)
+	spec := eval.CaseSpec{ID: "csv", Required: []string{"TestCSV", "TestCompatibility"}}
+	expected := map[string]string{}
+	for _, version := range []string{"v1", "v1", "v2"} {
+		scores, err := c.ExportReport(ctx, report, langfuse.ReportOptions{Version: version, Run: &r, Case: &spec})
+		if err != nil {
+			t.Fatal(scores, err)
+		}
+		for i, s := range scores {
+			if i < len(report.Results) {
+				expected[s.ID] = string(report.Results[i].Status)
+			} else {
+				expected[s.ID] = "true"
+			}
+		}
+		for {
+			var page struct {
+				Data []struct {
+					ID      string
+					Value   any
+					Subject struct{ ID, Kind string }
+				}
+			}
+			query(t, ctx, "v3/scores?fields=subject&traceId="+r.ID, &page)
+			values := map[string]string{}
+			for _, s := range page.Data {
+				if s.Subject.ID != r.ID || s.Subject.Kind != "trace" || expected[s.ID] != fmt.Sprint(s.Value) {
+					t.Fatalf("wrong score %s %v %v", s.ID, s.Value, s.Subject)
+				}
+				values[s.ID] = fmt.Sprint(s.Value)
+			}
+			if len(values) == len(expected) {
+				t.Log(version, "unique IDs", len(values), "rows", len(page.Data))
+				if len(values) != len(page.Data) {
+					t.Fatal("duplicate scores")
+				}
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("visible %d of %d", len(values), len(expected))
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+	if len(expected) != 10 {
+		t.Fatal("version collision")
+	}
+}

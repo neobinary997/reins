@@ -38,6 +38,26 @@ CSV 原版没有后来新增的判定函数。[验收补丁](testdata/csv-accept
 
 复验时，每组从内存导出到新的临时目录，使用后删除。一次导出看不到其他副本安装的验收文件，也不会随之后的编辑变化。运行历史测试只使用可信代码，临时目录本身不提供进程隔离。
 
+## 文件工具
+
+把同一样本的 `w.fileTools()...` 传给 `reins.New`。这些[工具](tools.go)在一次 Run 中串行执行，路径按快照中的名称精确匹配，统一使用 `/` 分隔。模型无法通过工具访问宿主机目录。每个样本创建自己的工作区。
+
+| 工具 | 调用示例 | 行为 |
+| --- | --- | --- |
+| `list_files` | `{"path":"eval"}` | 递归列出目录下的文件，按相对路径排序。省略路径或传 `.` 从项目根开始 |
+| `search` | `{"query":"func Evaluate","path":"eval"}` | 按文件名和行号返回区分大小写的单行字面匹配。范围可为文件、目录或默认的整个快照 |
+| `read_file` | `{"path":"eval/eval.go","start_line":1,"end_line":8}` | 行号从 1 开始，包含两端，保留原始换行。未指定的起点和终点分别取文件首尾 |
+| `edit_file` | `{"path":"eval/eval.go","old_text":"package eval","new_text":"// probe\npackage eval"}` | 仅替换唯一匹配的非空原文。新文本可为空。未命中、命中多处或参数无效时不修改文件 |
+
+只允许编辑目标包直属的已有非测试 Go 源文件。其他包、公开测试、子目录中的样例数据和配置只读。文件列表和读取结果超过 32 KiB 时提示缩小范围，搜索结果超限时标明截断。当前没有 Shell 和测试执行工具。
+
+运行[工具测试](tools_test.go)。第二条命令使用预设模型在三个历史快照上依次列出、读取、编辑和搜索文件，核对导出内容，再从同一任务重新准备干净的工作区。它不执行修改后的代码。
+
+```sh
+go test -count=1 -run '^TestFileTool' ./benchmarks/coding
+REINS_TEST_HISTORY=1 go test -count=1 -v -run '^TestHistoricalFileTools$' ./benchmarks/coding
+```
+
 ## 如何提取一题
 
 在 `testdata/<任务 ID>/` 下提供四部分。目录名是稳定的任务 ID。

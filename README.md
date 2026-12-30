@@ -13,7 +13,7 @@
 
 **Reins 是一个可嵌入 Go 应用的轻量级 Agent Harness SDK。** 你提供模型和工具，Reins 负责多轮调用、执行控制和会话历史。每次运行都会生成一份执行轨迹（Trace）。你可以结合测试报告等外部证据，反复评测同一份记录，无需再次调用模型或工具。
 
-> **项目状态**　[第一阶段验收](docs/design.md#第一阶段验收标准)已通过，SDK 尚未发布。执行支持[流式输出](#流式输出)、[人工审批与跨进程恢复](docs/checkpoints.md)。评测支持[单次离线检查](docs/evaluation.md)、[批量重复运行](docs/batch.md)和[两组实验的逐例比较](docs/experiments.md)。
+> **v0.1.0 准备中，尚未发布。** 现在可以[从本地源码试用](#在-go-应用里使用-reins)。参见[首版发布说明草稿](docs/releases/v0.1.0.md)、[更新日志](CHANGELOG.md)和[兼容性约定](docs/execution.md#兼容性)。
 
 ## 运行 Coding Agent 验收
 
@@ -38,12 +38,23 @@ go run ./examples/coding
 
 ## 在 Go 应用里使用 Reins
 
-[模块路径](go.mod)为 `github.com/neobinary997/reins`，当前只依赖 Go 标准库。要在本地试用，在仓库外新建一个空目录，进入该目录后执行以下命令。将 `/path/to/reins` 换成本仓库的绝对路径。`v0.0.0` 只作本地占位。
+需要 Go 1.22 或更高版本。[Reins 模块](go.mod)只依赖 Go 标准库。在仓库外新建一个空目录，进入目录后初始化示例模块。已有 Go 模块可跳过这一步。
 
 ```sh
 go mod init example.com/reins-demo
+```
+
+**现在从本地源码试用**。将 `/path/to/reins` 换成本仓库的绝对路径。`v0.0.0` 只作本地占位。
+
+```sh
 go mod edit -require=github.com/neobinary997/reins@v0.0.0 \
   -replace=github.com/neobinary997/reins="/path/to/reins"
+```
+
+**v0.1.0 发布后安装**。新项目届时可直接指定版本。已设置本地替换的项目请按[迁移步骤](docs/releases/v0.1.0.md#从本地源码切换到发布版本)移除替换。
+
+```sh
+go get github.com/neobinary997/reins@v0.1.0
 ```
 
 ### 运行最小示例
@@ -212,6 +223,7 @@ Trace v1 记录调用状态、错误类别、耗时和可获取的 Token 用量�
 go test -count=1 -run '^Example' -v . ./providers/openai ./eval ./batch
 go test ./...
 go vet ./...
+GOFLAGS=-race go test ./...
 bash scripts/check-offline.sh
 ```
 

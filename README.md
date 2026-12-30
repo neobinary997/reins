@@ -186,7 +186,7 @@ go get github.com/neobinary997/reins/integrations@v0.2.0
 
 ## Roadmap
 
-[v0.3.0-rc.1 候选版](docs/releases/v0.3.0-rc.1.md)已离线验证会话恢复、审批期间取消、拒绝理由、结构体工具、有限并行、工具进度、运行中插话和逐步准备消息。[版本计划与验收](docs/v0.3.0-plan.md)记录了具体范围。独立编程助手 [Spur](https://github.com/neobinary997/spur) 仍使用 v0.1.0，后续单独升级并验证终端、工作区和本地存储。[查看 SDK 调研与设计依据](docs/agent-sdk-landscape.md)。
+[v0.3.0-rc.1 候选版](docs/releases/v0.3.0-rc.1.md)已离线验证会话恢复、审批期间取消、拒绝理由、结构体工具、有限并行、工具进度、运行中插话和逐步准备消息。[版本计划与验收](docs/v0.3.0-plan.md)记录了具体范围。独立编程助手 [Spur](https://github.com/neobinary997/spur) 已在独立仓库使用公开候选版完成 M5.3 本地集成验收，覆盖终端、工作区和本地存储。[查看 SDK 调研与设计依据](docs/agent-sdk-landscape.md)。
 
 评测方面，计划在同一任务集上分别比较模型和提示词，记录逐例回归、通过率和资源消耗。现有的[单题试跑](benchmarks/coding/efficiency.md#qwen-单题试跑)仅供探索。
 

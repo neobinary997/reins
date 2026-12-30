@@ -16,7 +16,7 @@
 
 ### 包与目录
 
-SDK 使用一个 Go 模块 `github.com/neobinary997/reins`。应用可以只引入根包执行任务，也可以只引入 `eval` 评测已有记录。
+SDK 的根模块为 `github.com/neobinary997/reins`，保持 Go 1.22 和标准库依赖。应用可以只引入根包执行任务，也可以只引入 `eval` 评测已有记录。
 
 | 位置 | 职责 | 模块内直接依赖 |
 | --- | --- | --- |
@@ -27,6 +27,8 @@ SDK 使用一个 Go 模块 `github.com/neobinary997/reins`。应用可以只引�
 | `eval` | 离线检查、外部证据和[实验比较](experiments.md) | `trace` |
 | `batch` | [批量运行](batch.md)、环境生命周期、逐轮实验、归档与跨轮比较 | `eval`、`trace` |
 | `providers/openai` | [OpenAI Chat Completions 适配器](execution.md#openai-适配器) | `model` |
+
+[可选导出模块](../integrations/go.mod) `github.com/neobinary997/reins/integrations` 依赖已发布的根模块。根模块及其示例不导入它。`otel` 对外发送标准 OTLP/HTTP Protobuf，`langfuse` 添加专属属性、评分和实验关联。两者复用 `internal/otlp` 的无副作用转换和同步传输。官方 OTLP 类型保留历史标识、时间和部分拒收信息，相关 Protobuf、gRPC 和网关依赖仅进入可选模块。[导出与失败边界](integrations/opentelemetry.md) · [评分和实验](integrations/langfuse.md)
 
 [`Agent`](../agent.go) 持有可复用的模型和工具定义。每次运行由它创建独立的 [`loop.Execution`](../internal/loop/run.go)，后者负责推进步骤、配对工具结果和记录停止原因。[`Session`](../session.go) 在执行循环之外串行接收请求、保存已提交的历史。业务代码只需使用根包的 `New`、`Run` 和 `NewSession`。
 

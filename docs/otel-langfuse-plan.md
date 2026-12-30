@@ -4,7 +4,9 @@
 
 **状态**　按下表跟踪实现与实测范围，尚未发布。调研基线为 `23ae9714c2775288931c3835d67f859227764c79`。实施起点与调研基线一致，工作区仅有本计划。
 
-## 新窗口从这里开始
+## 实施起点与复验
+
+M1 至 M5 已完成本地验收。复验可从仓库根目录运行下面的基线命令，再按 M5 记录启动本地服务。原实施顺序如下。
 
 1. 读 [AGENTS.md](../AGENTS.md)、[架构原则](principles.md)、[包与目录](design.md#包与目录)、[验证与提交](development.md#验证与提交)。运行 `git status --short` 和 `git rev-parse HEAD`，记录实施起点。
 2. 先在根目录执行下方基线命令。用预设模型生成两份本地 CSV 归档，记录归档位置。无需模型密钥或真实模型请求。基线异常先单独记录，不能把环境故障当作兼容性回归。
@@ -25,7 +27,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 | M2 | Langfuse Trace 适配 | 本地实例可查完整执行过程，默认无正文 | 已通过 |
 | M3 | Langfuse Scores | 检查结果正确关联，可独立补传，不重复计分 | 已通过 |
 | M4 | Langfuse Experiments | 两组配置按相同用例对齐，多轮不覆盖 | 已通过 |
-| M5 | 示例、CI、文档与发布准备 | 从干净环境复现 CSV 回归，验证两个 Go 模块 | CSV 演示已通过，正在核对 CI 和消费模块 |
+| M5 | 示例、CI、文档与发布准备 | 从干净环境复现 CSV 回归，验证两个 Go 模块 | 已通过 |
 
 每阶段记录提交、工具与服务版本、复现命令、预期与实际、未覆盖项。标明证据来自单测、真实 Collector、真实 Langfuse API 还是 UI。不得把模拟响应写成真实平台验证。
 
@@ -36,9 +38,9 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 - 根模块保留 Go 1.22 和仅标准库依赖。子模块优先依赖已发布且满足要求的最低 Reins 版本，显式记录 OTel 依赖所需 Go 版本。联调当前源码可临时使用工作区文件，发布配置不能依赖本机路径。根模块示例不反向导入子模块。
 - 首版仅支持终态 Trace 的显式同步导出、评分补传和本地数据集实验。暂缓运行中实时上报、Metrics、Logs、Dataset 双向同步、其他平台专属适配和后台队列。通用兼容范围限定为 OTLP/HTTP Protobuf traces，不承诺完整 OTel SDK 插桩或所有后端的专属展示。
 
-### 拟议调用入口
+### 调用入口
 
-以下是职责草案。先用包外示例验证，再定签名和错误类型。导出 API 使用独立的 `context.Context`，调用方决定期限。Run 已取消时仍能用另一个有期限的上下文导出终态记录。
+实际签名和示例见 [OTLP](integrations/opentelemetry.md) 和 [Langfuse](integrations/langfuse.md)。导出 API 使用独立的 `context.Context`，调用方决定期限。Run 已取消时仍能用另一个有期限的上下文导出终态记录。
 
 | 入口 | 输入和预期效果 |
 | --- | --- |
@@ -164,12 +166,27 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ## M5　端到端验收与交付
 
+**验证记录**　示例和真实回读 6bf3b87，CI c8a943c。复核修复 5186933、608ea5c 覆盖历史失败请求用量、报告和 Trace 计数冲突、无时间记录的错误归属及重定向结果未知，四组反例均先失败再通过。JSON 丢弃单调时钟，故归属检查不比较原报告与读回 Trace 的耗时。最终归档目录为 `$TMPDIR/tmp.QZKpglxHWR`（本机临时文件），执行本页基线命令和 [Collector 示例](integrations/opentelemetry.md#本地验收)、[Langfuse 示例](integrations/langfuse.md#本机复现)。
+
+| 过滤后的 API 回读 | compatible | regression |
+| --- | --- | --- |
+| 实验索引文件（位于 experiments） | compatible-5f8c866f74dc1dad77d6506043811c99.json | regression-c371f967e718f653382daf022fb0f36d.json |
+| Run / Trace ID | f9787e850f29d406007e6479e014bca2 | bc46cc1210d4eb80ae6536aca729856f |
+| Langfuse 实验 ID | b6ae1896702d5266a70ebc73ecbf70c6 | 74fbb079dc64c0ae89e0fb963cb6d1db |
+| 根 Span ID | 51d57c50efac518f | df1f56e118ea389d |
+| Collector Span / Observations v2 | 18 / 18 | 18 / 18 |
+| TestCSV / TestCompatibility / 任务 | pass / pass / true | pass / fail / false |
+
+实际 experiment-items 返回相同的 `case-0d0de20caef50ee2fba48416041cb803`。两条运行均 completed，首次请求超时后恢复，instruction 均为 insufficient_evidence。对 compatible 用 -mode scores 重传，TestLiveCSVReadback 确认各 5 个唯一评分 ID，未增加观测。[调用树](integrations/evidence/tree.png) · [CSV 对比](integrations/evidence/csv.png) · [多轮实验](integrations/evidence/multi.png)。错误密钥实测 401/rejected，回环不可达为 ErrTransport/unknown，两个服务日志中合成正文标记均为零，四个归档文件 SHA-256 未变。
+
+已移除临时容器、项目卷和凭证。关闭代理后重跑离线比较，Regressed 为 1，唯一回归 TestCompatibility。门禁正确候选退出 0、回归候选退出 1。Go 1.27.5 两模块 test、vet、race 通过，Go 1.26.0 子模块含 race 通过，go mod verify 和 tidy -diff 通过。仓库外从空模块缓存验证已发布根 v0.1.0 + 子模块源码，以及两个模块均用源码的编译运行。未推送、未执行托管 CI、未打标签，远程 v0.2.0 安装需发布后按[发布说明](releases/v0.2.0.md#发布顺序)复验。
+
 ### 实施任务
 
 - [x] 在子模块内增加可运行示例。复用现有 [CSV 输出](../examples/coding/README.md) 的两个实验索引及各自的 `<RunID>.json`，或者以同一组用例构造等价批次。CSV 索引只包含引用，须从对应文件取 `Input.Trace` 和 `Report`。仅解析必要字段，禁止直接发送整个归档。另用真实 `batch.Run` 的预设模型覆盖多轮入口。
-- [ ] 交付 `docs/integrations/opentelemetry.md` 和 `docs/integrations/langfuse.md`。写明安装路径、支持的 Go 和服务版本、最小调用、合成数据、环境变量、脱敏默认值、关闭方式、已知限制、排错与清理命令。记录可复现的 Collector 配置和本地 Langfuse 启动方式。
-- [ ] 在 [CI](../.github/workflows/offline.yml) 保持根模块离线检查，单独运行子模块检查。子模块允许在准备步骤下载固定依赖，测试阶段不依赖外网或服务凭证。真实服务联调显式启用，设置有限的就绪和查询等待时间，超时记录最后可见状态。
-- [ ] 更新 [设计文档](design.md#包与目录) 的单模块描述、README、CHANGELOG 和版本说明。仅在实测通过后写入支持矩阵。确认子模块版本与根版本的依赖顺序、模块路径和 `integrations/v0.2.0` 标签方案。发布前在仓库外用干净消费模块验证解析和编译，区分源码验证与已发布版本安装验证。
+- [x] 交付 `docs/integrations/opentelemetry.md` 和 `docs/integrations/langfuse.md`。写明安装路径、支持的 Go 和服务版本、最小调用、合成数据、环境变量、脱敏默认值、关闭方式、已知限制、排错与清理命令。记录可复现的 Collector 配置和本地 Langfuse 启动方式。
+- [x] 在 [CI](../.github/workflows/offline.yml) 保持根模块离线检查，单独运行子模块检查。子模块允许在准备步骤下载固定依赖，测试阶段不依赖外网或服务凭证。真实服务联调显式启用，设置有限的就绪和查询等待时间，超时记录最后可见状态。
+- [x] 更新 [设计文档](design.md#包与目录) 的单模块描述、README、CHANGELOG 和版本说明。仅在实测通过后写入支持矩阵。确认子模块版本与根版本的依赖顺序、模块路径和 `integrations/v0.2.0` 标签方案。发布前在仓库外用干净消费模块验证解析和编译，区分源码验证与已发布版本安装验证。
 
 ### 最终演示脚本与判定
 

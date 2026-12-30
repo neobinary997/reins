@@ -1,7 +1,7 @@
 <h1 align="center"><img src="docs/assets/reins.png" width="96" height="96" alt="马头和缰绳组成的字母 R"><br>Reins</h1>
 
 <p align="center"><strong>Run agents in Go. Trace each step. Catch regressions.</strong></p>
-<p align="center"><a href="go.mod">Go 1.22+</a> · 仅依赖标准库 · <a href="docs/releases/v0.1.0.md">v0.1.0</a> · <a href="LICENSE">Apache-2.0</a></p>
+<p align="center"><a href="go.mod">Go 1.22+</a> · 根模块仅依赖标准库 · <a href="docs/releases/v0.1.0.md">v0.1.0</a> · <a href="LICENSE">Apache-2.0</a></p>
 
 **Reins 是一个可嵌入 Go 应用的 Agent Harness SDK。** 你提供模型和工具，Reins 负责多轮调用、执行控制和会话历史。保存执行轨迹（Trace）和测试报告等证据后，你可以离线复查结果，逐个比较新版 Agent 在哪些任务上有改善，在哪些任务上出现了回归。
 
@@ -25,6 +25,8 @@ go run ./examples/coding
 **`completed` 表示模型给出了最终答复。应用根据验收结果决定是否接受修复。** 看到 `expected regression detected` 且命令正常退出，说明示例成功检出了第二份修复的回归。
 
 [保存归档并离线比较](examples/coding/README.md#离线比较两份实验) · [在 CI 中拦截回归](examples/coding/README.md#用退出码拦截回归)
+
+可选的 [v0.2.0 集成模块](docs/releases/v0.2.0.md)（源码可用，Go 1.26+）能把同一份归档导出到 [OpenTelemetry Collector](docs/integrations/opentelemetry.md)，或在 [Langfuse](docs/integrations/langfuse.md) 对比调用树、检查分和任务分。[查看 CSV 实验对比截图](docs/integrations/evidence/csv.png)
 
 ## 在 Go 应用里使用 Reins
 
@@ -163,7 +165,7 @@ TestCompatibility pass fail
 
 文件工具、Docker 隔离和验收规则由应用提供。Trace [默认省略正文](docs/execution.md#保存证据)，[检查点](docs/checkpoints.md#存储与故障边界)包含原始上下文，请限制存储访问。
 
-在仓库根目录运行 `go test ./...` 执行默认测试，运行 `bash scripts/check-offline.sh` 复验 [CI 回归检查](.github/workflows/offline.yml)。两者均可离线执行。
+在仓库根目录运行 `go test ./...` 执行默认测试，运行 `bash scripts/check-offline.sh` 复验 [CI 回归检查](.github/workflows/offline.yml)。两者均可离线执行。根目录测试不进入嵌套模块。检查可选集成时另执行 `(cd integrations && go mod download && GOPROXY=off go test ./...)`。
 
 ## Roadmap
 

@@ -1,5 +1,11 @@
 # Reins 更新日志
 
+## v0.2.0 · 未发布
+
+- 新增独立的 [integrations 模块](docs/releases/v0.2.0.md)，支持将终态 Run 同步导出到 [OpenTelemetry Collector](docs/integrations/opentelemetry.md)，保留请求重试、工具状态和用量完整性。
+- 新增 [Langfuse v4 接入](docs/integrations/langfuse.md)，支持已有报告补分、分轮实验与逐例比较。默认不发送正文、证据或判定理由。
+- 新增 CSV 归档导出示例和子模块离线 CI。根模块仍支持 Go 1.22，无新增依赖，执行、归档和回归门禁不变。
+
 ## v0.1.0 · 2026-12-30
 
 首个面向 Go 开发者的试用版本。安装方式、适用范围和从本地源码切换的步骤见[首版发布说明](docs/releases/v0.1.0.md)。

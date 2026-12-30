@@ -88,7 +88,7 @@ go build -o "$out/coding" ./examples/coding
 
 ### 在 CI 中运行离线检查
 
-[GitHub Actions 工作流](../../.github/workflows/offline.yml)在拉取请求和推送到 `main` 时运行[离线脚本](../../scripts/check-offline.sh)、Go 测试和静态检查。本地验证同一个脚本只需 Bash 和 Go 1.22 或更高版本。
+[GitHub Actions 工作流](../../.github/workflows/offline.yml)在拉取请求和推送到 `main` 时，分别用 Go 1.22.x 和最新稳定版运行 `go test ./...` 和 `go vet ./...`。稳定版额外运行 `GOFLAGS=-race go test ./...` 和[CSV 离线回归检查](../../scripts/check-offline.sh)。本地运行回归脚本只需 Bash 和 Go 1.22 或更高版本。
 
 ```sh
 bash scripts/check-offline.sh > comparison.json

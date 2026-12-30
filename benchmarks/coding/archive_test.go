@@ -49,6 +49,14 @@ func TestCodingArchiveValidation(t *testing.T) {
 		{`"diagnostics":{"`, `"diagnostics":{"foreign-`, false},
 		{`"stepsAfterPublicPass":1`, `"stepsAfterPublicPass":0`, false},
 		{`"repeatedReadBytes":0`, `"repeatedReadBytes":14`, false},
+		{`,"reads":{"calls":1,"rereads":0,"exactRereads":0}`, "", true},
+		{`"calls":1,`, "", false},
+		{`"calls":1`, `"calls":null`, false},
+		{`"calls":1`, `"calls":0`, false},
+		{`"calls":1`, `"calls":4`, false},
+		{`"exactRereads":0`, `"exactRereads":1`, false},
+		{`"rereads":0`, `"rereads":-1`, false},
+		{`"repeatedReadBytes":0`, `"repeatedReadBytes":1`, false},
 	} {
 		if !strings.Contains(string(data), tc.from) {
 			t.Fatalf("missing test field %s", tc.from)

@@ -3,12 +3,24 @@ package coding
 // Only these counts leave the sample. A zero pass step means no modified
 // version passed the whole package. A pass on the final step has zero steps left.
 type toolDiagnostics struct {
-	WorkspaceVersion     int   `json:"workspaceVersion"`
-	FirstPublicPassStep  int   `json:"firstPublicPassStep,omitempty"`
-	StepsAfterPublicPass *int  `json:"stepsAfterPublicPass,omitempty"`
-	RepeatedTests        int   `json:"repeatedTests"`
-	ReadBytes            int64 `json:"readBytes"`
-	RepeatedReadBytes    int64 `json:"repeatedReadBytes"`
+	WorkspaceVersion     int         `json:"workspaceVersion"`
+	FirstPublicPassStep  int         `json:"firstPublicPassStep,omitempty"`
+	StepsAfterPublicPass *int        `json:"stepsAfterPublicPass,omitempty"`
+	RepeatedTests        int         `json:"repeatedTests"`
+	ReadBytes            int64       `json:"readBytes"`
+	RepeatedReadBytes    int64       `json:"repeatedReadBytes"`
+	Reads                *readCounts `json:"reads,omitempty"`
+}
+
+type readCounts struct {
+	Calls        int `json:"calls"`
+	Rereads      int `json:"rereads"`
+	ExactRereads int `json:"exactRereads"`
+}
+
+type fileReads struct {
+	lines  map[int]bool
+	ranges map[[2]int]bool
 }
 
 // The loop runs tools in order. Each sample owns its own progress.
@@ -17,7 +29,8 @@ type sampleProgress struct {
 	counts       toolDiagnostics
 	verification verificationState
 	passed       map[string]bool
-	seen         map[string]map[int]bool
+	reads        readCounts
+	seen         map[string]fileReads
 }
 
 func (p *sampleProgress) edited(name string) {
@@ -54,26 +67,44 @@ func (p *sampleProgress) tested(filter string, passed bool) {
 // read_file returns whole lines, including their original line endings.
 // Counting each previously seen line once per read handles overlapping ranges.
 func (p *sampleProgress) read(name string, start int, lines []string) {
-	if p.seen == nil {
-		p.seen = make(map[string]map[int]bool)
+	p.reads.Calls++
+	if len(lines) == 0 {
+		return
 	}
-	seen := p.seen[name]
-	if seen == nil {
-		seen = make(map[int]bool)
+	if p.seen == nil {
+		p.seen = make(map[string]fileReads)
+	}
+	seen, ok := p.seen[name]
+	if !ok {
+		seen = fileReads{lines: make(map[int]bool), ranges: make(map[[2]int]bool)}
 		p.seen[name] = seen
 	}
+	// Use the returned range after clipping. A union of smaller reads
+	// can cover every line without ever returning this exact range.
+	span := [2]int{start, start + len(lines) - 1}
+	if seen.ranges[span] {
+		p.reads.ExactRereads++
+	}
+	seen.ranges[span] = true
+	overlap := false
 	for i, line := range lines {
 		n := int64(len(line))
 		p.counts.ReadBytes += n
-		if seen[start+i] {
+		if seen.lines[start+i] {
+			overlap = true
 			p.counts.RepeatedReadBytes += n
 		}
-		seen[start+i] = true
+		seen.lines[start+i] = true
+	}
+	if overlap {
+		p.reads.Rereads++
 	}
 }
 
 func (p *sampleProgress) snapshot() toolDiagnostics {
 	d := p.counts
+	reads := p.reads
+	d.Reads = &reads
 	if d.FirstPublicPassStep != 0 {
 		remaining := p.step - d.FirstPublicPassStep
 		d.StepsAfterPublicPass = &remaining

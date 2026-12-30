@@ -60,7 +60,7 @@ func TestCodingCLI(t *testing.T) {
 		bytes.Contains(raw, []byte("eval/check.go")) || bytes.Contains(raw, []byte("old_text")) {
 		t.Fatal("private evidence persisted by default")
 	}
-	if strings.Count(summary, "workspace_version=1 repeated_tests=0 read_bytes=13 repeated_read_bytes=0 first_public_pass_step=3 steps_after_public_pass=1") != 2 {
+	if strings.Count(summary, "workspace_version=1 repeated_tests=0 read_bytes=13 repeated_read_bytes=0 first_public_pass_step=3 steps_after_public_pass=1 read_calls=1 rereads=0 exact_rereads=0") != 2 {
 		t.Fatalf("missing per-round diagnostics: %s", summary)
 	}
 	if err := RunCLI(ctx, repo, args, io.Discard); !errors.Is(err, os.ErrExist) || !bytes.Equal(raw, read(t, base)) {
@@ -93,7 +93,7 @@ func TestCodingCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(run("summary", "-json", candidate)), &stats); err != nil || stats.Totals.Failed != 2 {
 		t.Fatalf("summary: %+v %v", stats, err)
 	}
-	if got := run("compare", base, candidate); strings.Count(got, "change=regressed public_tests=pass->fail") != 2 {
+	if got := run("compare", base, candidate); strings.Count(got, "change=regressed public_tests=pass->fail") != 2 || strings.Contains(got, "model_calls=") {
 		t.Fatal(got)
 	}
 	var diff batch.Comparison

@@ -98,10 +98,26 @@ type sampleDiagnostics struct {
 	toolDiagnostics
 }
 
+func (c *readCounts) UnmarshalJSON(data []byte) error {
+	fields := map[string]any{"calls": &c.Calls, "rereads": &c.Rereads, "exactRereads": &c.ExactRereads}
+	if arguments(data, fields) != nil || len(fields) != 0 {
+		return errors.New("invalid read counts")
+	}
+	return nil
+}
+
 func (d sampleDiagnostics) matches(s batch.SampleResult) bool {
 	if d.Round != s.Round || d.CaseID != s.CaseID || d.WorkspaceVersion < 0 || d.RepeatedTests < 0 ||
 		d.RepeatedReadBytes < 0 || d.ReadBytes < d.RepeatedReadBytes {
 		return false
+	}
+	if c := d.Reads; c != nil {
+		if c.Calls < 0 || c.ExactRereads < 0 || c.ExactRereads > c.Rereads ||
+			c.Rereads > max(0, c.Calls-1) || (c.Calls == 0 && d.ReadBytes != 0) ||
+			(c.Rereads > 0) != (d.RepeatedReadBytes > 0) ||
+			(s.Report != nil && c.Calls > s.Report.Summary.ToolsStarted) {
+			return false
+		}
 	}
 	if d.FirstPublicPassStep == 0 {
 		return d.StepsAfterPublicPass == nil

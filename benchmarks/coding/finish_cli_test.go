@@ -111,6 +111,11 @@ func TestFinishCLIPairedArchives(t *testing.T) {
 	t.Setenv("DASHSCOPE_BASE_URL", "")
 	t.Setenv("PATH", t.TempDir())
 	var out bytes.Buffer
+	if err := RunCLI(ctx, "", []string{"compare", base, candidate}, &out); err != nil ||
+		!strings.Contains(out.String(), "model_calls=1->1 attempts=1->1 input_tokens=4->4 output_tokens=1->1 read_calls=0->0 rereads=0->0 exact_rereads=0->0") {
+		t.Fatalf("paired usage: %s %v", out.String(), err)
+	}
+	out.Reset()
 	if err := RunCLI(ctx, "", []string{"compare", "-json", base, candidate}, &out); err != nil {
 		t.Fatal(err)
 	}

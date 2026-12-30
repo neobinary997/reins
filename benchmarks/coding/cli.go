@@ -105,11 +105,12 @@ func runCLI(ctx context.Context, repo string, args []string, out, stderr io.Writ
 		if flags.NArg() != 2 {
 			return errors.New(usage)
 		}
-		base, err := loadExperiment(flags.Arg(0))
+		var left, right experimentArchive
+		base, err := left.load(flags.Arg(0))
 		if err != nil {
 			return fmt.Errorf("baseline: %w", err)
 		}
-		candidate, err := loadExperiment(flags.Arg(1))
+		candidate, err := right.load(flags.Arg(1))
 		if err != nil {
 			return fmt.Errorf("candidate: %w", err)
 		}
@@ -117,7 +118,7 @@ func runCLI(ctx context.Context, repo string, args []string, out, stderr io.Writ
 		if err != nil {
 			return err
 		}
-		return printComparison(out, diff, *asJSON)
+		return printComparison(out, diff, *asJSON, left.Diagnostics, right.Diagnostics)
 	}
 }
 
@@ -227,6 +228,9 @@ func (a experimentArchive) printSummary(out io.Writer, result batch.Result, asJS
 			if d.StepsAfterPublicPass != nil {
 				fmt.Fprintf(&b, " first_public_pass_step=%d steps_after_public_pass=%d", d.FirstPublicPassStep, *d.StepsAfterPublicPass)
 			}
+			if r := d.Reads; r != nil {
+				fmt.Fprintf(&b, " read_calls=%d rereads=%d exact_rereads=%d", r.Calls, r.Rereads, r.ExactRereads)
+			}
 		}
 		b.WriteByte('\n')
 	}
@@ -236,7 +240,7 @@ func (a experimentArchive) printSummary(out io.Writer, result batch.Result, asJS
 	return err
 }
 
-func printComparison(out io.Writer, diff batch.Comparison, asJSON bool) error {
+func printComparison(out io.Writer, diff batch.Comparison, asJSON bool, left, right map[string]sampleDiagnostics) error {
 	if asJSON {
 		return json.NewEncoder(out).Encode(diff)
 	}
@@ -248,6 +252,16 @@ func printComparison(out io.Writer, diff batch.Comparison, asJSON bool) error {
 			for _, check := range c.Checks {
 				if check.Baseline != check.Candidate {
 					fmt.Fprintf(&b, " %s=%s->%s", check.Name, check.Baseline, check.Candidate)
+				}
+			}
+			if c.Change == eval.BothPassed {
+				base, candidate := c.Baseline.Summary, c.Candidate.Summary
+				fmt.Fprintf(&b, " model_calls=%d->%d attempts=%d->%d", base.ModelCalls, candidate.ModelCalls, base.Attempts, candidate.Attempts)
+				if x, y := base.Usage, candidate.Usage; x.InputComplete && y.InputComplete && x.OutputComplete && y.OutputComplete {
+					fmt.Fprintf(&b, " input_tokens=%d->%d output_tokens=%d->%d", x.InputTokens, y.InputTokens, x.OutputTokens, y.OutputTokens)
+				}
+				if x, y := left[c.Baseline.RunID].Reads, right[c.Candidate.RunID].Reads; x != nil && y != nil {
+					fmt.Fprintf(&b, " read_calls=%d->%d rereads=%d->%d exact_rereads=%d->%d", x.Calls, y.Calls, x.Rereads, y.Rereads, x.ExactRereads, y.ExactRereads)
 				}
 			}
 			b.WriteByte('\n')

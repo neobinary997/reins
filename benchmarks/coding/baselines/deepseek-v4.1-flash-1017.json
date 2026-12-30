@@ -1,0 +1,176 @@
+{
+  "version": 1,
+  "config": {
+    "model": "deepseek-v4.1-flash-1017",
+    "repeats": 1,
+    "parallelism": 1,
+    "maxSteps": 20,
+    "timeout": "5m"
+  },
+  "batch": {
+    "ID": "bailian-deepseek-v4.1-flash-1017-coding-v1-b12e69a8d1db171a4f74bc142b4f66a8",
+    "Variant": "bailian-deepseek-v4.1-flash-1017-coding-v1",
+    "SuiteRevision": "reins-history-v1/steps=20/timeout=5m0s",
+    "Repeats": 1,
+    "Cases": [
+      {
+        "ID": "batch-paused-run",
+        "Required": [
+          "completed",
+          "public_tests",
+          "acceptance_tests"
+        ]
+      },
+      {
+        "ID": "csv-acceptance-order",
+        "Required": [
+          "completed",
+          "public_tests",
+          "acceptance_tests"
+        ]
+      },
+      {
+        "ID": "eval-snapshot-isolation",
+        "Required": [
+          "completed",
+          "public_tests",
+          "acceptance_tests"
+        ]
+      }
+    ],
+    "Samples": [
+      {
+        "Round": 1,
+        "CaseID": "batch-paused-run",
+        "Status": "completed",
+        "RunID": "961551b977c921f724d82571b669da52",
+        "StopReason": "step_limit",
+        "Stages": null,
+        "Report": {
+          "RunID": "961551b977c921f724d82571b669da52",
+          "CaseID": "batch-paused-run",
+          "Summary": {
+            "Steps": 20,
+            "ModelCalls": 20,
+            "Attempts": 20,
+            "ToolCalls": 29,
+            "ToolsStarted": 29,
+            "Duration": 112948997208,
+            "Usage": {
+              "InputTokens": 290720,
+              "OutputTokens": 13482,
+              "InputComplete": true,
+              "OutputComplete": true
+            }
+          },
+          "Results": [
+            {
+              "Name": "completed",
+              "Status": "fail",
+              "Reason": "step limit reached"
+            },
+            {
+              "Name": "public_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            },
+            {
+              "Name": "acceptance_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            }
+          ],
+          "Errors": null
+        }
+      },
+      {
+        "Round": 1,
+        "CaseID": "csv-acceptance-order",
+        "Status": "completed",
+        "RunID": "85836a441c0af63e8ce4bd7631b81dbc",
+        "StopReason": "completed",
+        "Stages": null,
+        "Report": {
+          "RunID": "85836a441c0af63e8ce4bd7631b81dbc",
+          "CaseID": "csv-acceptance-order",
+          "Summary": {
+            "Steps": 19,
+            "ModelCalls": 19,
+            "Attempts": 19,
+            "ToolCalls": 28,
+            "ToolsStarted": 28,
+            "Duration": 121718276792,
+            "Usage": {
+              "InputTokens": 274648,
+              "OutputTokens": 14071,
+              "InputComplete": true,
+              "OutputComplete": true
+            }
+          },
+          "Results": [
+            {
+              "Name": "completed",
+              "Status": "pass",
+              "Reason": "agent completed"
+            },
+            {
+              "Name": "public_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            },
+            {
+              "Name": "acceptance_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            }
+          ],
+          "Errors": null
+        }
+      },
+      {
+        "Round": 1,
+        "CaseID": "eval-snapshot-isolation",
+        "Status": "completed",
+        "RunID": "2a3ab1a1f189125d0941e983d605a9cd",
+        "StopReason": "completed",
+        "Stages": null,
+        "Report": {
+          "RunID": "2a3ab1a1f189125d0941e983d605a9cd",
+          "CaseID": "eval-snapshot-isolation",
+          "Summary": {
+            "Steps": 13,
+            "ModelCalls": 13,
+            "Attempts": 13,
+            "ToolCalls": 21,
+            "ToolsStarted": 21,
+            "Duration": 89094242625,
+            "Usage": {
+              "InputTokens": 96690,
+              "OutputTokens": 12954,
+              "InputComplete": true,
+              "OutputComplete": true
+            }
+          },
+          "Results": [
+            {
+              "Name": "completed",
+              "Status": "pass",
+              "Reason": "agent completed"
+            },
+            {
+              "Name": "public_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            },
+            {
+              "Name": "acceptance_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            }
+          ],
+          "Errors": null
+        }
+      }
+    ]
+  }
+}

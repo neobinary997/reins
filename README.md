@@ -219,6 +219,8 @@ bash scripts/check-offline.sh
 
 [Coding Agent 历史缺陷任务](benchmarks/coding/README.md)从三个真实修复提交提取问题。保留对应 Git 历史即可复验每题的独立验收。用 [`codingbench`](benchmarks/coding/README.md#运行和归档实验) 在 Docker 中跑两批预设修复，保存实验配置和逐题报告，再离线比较哪些用例在公开测试通过后仍有回归。
 
+[首次真实模型基线](benchmarks/coding/README.md#首次真实模型基线)使用百炼上的 `deepseek-v4.1-flash-1017`。一轮三题均通过公开测试和独立验收，其中一题耗尽步数，最终任务通过 2/3。归档可离线读取，无需密钥。
+
 [架构原则](docs/principles.md) · [核心设计](docs/design.md) · [Trace v1](docs/design.md#trace-v1) · [开发指南](docs/development.md) · [性能审查](docs/performance-review.md) · [示例性能实测](docs/performance-results.md)
 
 ## Roadmap

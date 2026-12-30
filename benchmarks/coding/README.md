@@ -33,6 +33,29 @@ go build -o "$out/codingbench" ./cmd/codingbench
 
 [真实模型配置](configs/deepseek.json)默认串行一轮。每题最多 20 步、5 分钟，三题合计最多 60 次模型调用，适配器不自动重试。实际 Token 用量取决于各轮上下文和生成内容，步数限制无法保证费用上限。模型请求失败时保留未知结论，有 HTTP 状态时显示状态码。重跑会新建批次，离线查看和比较无需密钥。
 
+### 首次真实模型基线
+
+2026-12-30 在百炼北京工作空间用 `deepseek-v4.1-flash-1017` 实跑一轮，使用 [`coding-v1` 系统提示](live.go)和上面的串行配置。每题都从缺陷父版本开始，Docker 镜像为 `golang:1.25-alpine`。三题均有结论，**通过 2/3，公开测试和独立验收各通过 3/3**。这是固定任务的一次观测，不能估计多次运行的稳定性。
+
+| 用例 | 任务结论 | 停止原因 | 步数 | 工具启动 | 输入 Token | 输出 Token |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `batch-paused-run` | 失败 | `step_limit` | 20 | 29 | 290,720 | 13,482 |
+| `csv-acceptance-order` | 通过 | `completed` | 19 | 28 | 274,648 | 14,071 |
+| `eval-snapshot-isolation` | 通过 | `completed` | 13 | 21 | 96,690 | 12,954 |
+| 总计 | 2/3 | | 52 | 78 | 662,058 | 40,507 |
+
+首题最后一次编辑在第 14 步。第 16 至 19 步各成功运行一次 `run_tests`，第 20 步读取文件，随后耗尽步数。最终代码通过了两套测试，但 Agent 没有正常结束，按预先固定的 `completed` 必选检查判失败。原始 Trace 和 6 份测试证据已离线重评，9 项检查与首次结果一致。
+
+52 次请求用量均完整，接口报告输入和输出合计 **702,565 Token**，包含多次发送的历史上下文。此数用于估算复跑规模，实际计费和额度抵扣以服务端记录为准。复跑前请核对配额与费用限制。
+
+[固定归档](baselines/deepseek-v4.1-flash-1017.json)只保留配置和批次报告。下面的第一条命令可直接离线查看。第二条命令用于对比上一步生成的新批次。只比较同轮数和同一套件版本，日常测试[读取固定归档](baseline_test.go)，不会重跑或覆盖基线。
+
+```sh
+base=benchmarks/coding/baselines/deepseek-v4.1-flash-1017.json
+go run ./cmd/codingbench summary "$base"
+go run ./cmd/codingbench compare "$base" "$out/live.json"
+```
+
 ### 实验配置
 
 复制[参考修复](configs/reference.json)、[不完整修复](configs/regression.json)或[真实模型](configs/deepseek.json)的 JSON 文件即可调整实验。`scripted` 和 `model` 必须二选一，其余四个字段均必填。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。

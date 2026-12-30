@@ -209,6 +209,13 @@ func (t *tree) step(root *ot.Span, r trace.Run, st trace.Step, i int) {
 	m := st.ModelCall
 	local := trace.Run{Steps: []trace.Step{st}}
 	local.Steps[0].Number = 1
+	// An invalid final reply can prove that the successful attempt is missing.
+	// For earlier calls the existence of a later step also proves a reply.
+	if i < len(r.Steps) {
+		local.StopReason = trace.StepLimit
+	} else if r.StopReason == trace.InvalidResponse || r.StopReason == trace.StepLimit {
+		local.StopReason = r.StopReason
+	}
 	sum := local.Summary()
 	st.Record = bounds(st.Record, r.Record)
 	t.validate(m.Record, st.Record, m.StepID)

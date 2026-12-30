@@ -245,3 +245,28 @@ func TestCollectorCSV(t *testing.T) {
 	}
 	t.Log(out)
 }
+
+func TestMissingSuccessfulAttempt(t *testing.T) {
+	r := sample()
+	r.Status = trace.Failed
+	r.StopReason = trace.InvalidResponse
+	r.Steps[0].Status = trace.Failed
+	m := &r.Steps[0].ModelCall
+	m.Status = trace.Failed
+	m.FinishReason = "length"
+	a := &m.Attempts[0]
+	a.Status = trace.Failed
+	a.ErrorKind = "timeout"
+	n := int64(2)
+	a.InputTokens = &n
+	a.OutputTokens = &n
+	e := receive(t, func(req *collector.ExportTraceServiceRequest) {
+		s := req.ResourceSpans[0].ScopeSpans[0].Spans[2]
+		if intAttr(s, "gen_ai.usage.input_tokens") != -1 || intAttr(s, "reins.usage.input_subtotal") != 2 {
+			t.Error("failed attempt subtotal exported as complete")
+		}
+	})
+	if _, err := e.Export(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+}

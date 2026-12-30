@@ -52,7 +52,11 @@ func (c *Client) scores(report eval.Report, opts ReportOptions) ([]score, error)
 		return nil, otel.ErrInput
 	}
 	if r := opts.Run; r != nil {
-		if r.ID != report.RunID || !opts.Timestamp.IsZero() && !opts.Timestamp.Equal(r.EndedAt) {
+		// JSON drops the monotonic clock. A wall-clock duration can differ
+		// from the duration captured by the evaluator before archival.
+		summary := r.Summary()
+		summary.Duration = report.Summary.Duration
+		if summary != report.Summary || r.ID != report.RunID || !opts.Timestamp.IsZero() && !opts.Timestamp.Equal(r.EndedAt) {
 			return nil, otel.ErrInput
 		}
 		opts.Timestamp = r.EndedAt

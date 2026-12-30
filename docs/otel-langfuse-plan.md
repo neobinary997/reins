@@ -139,7 +139,7 @@ go run ./examples/coding -compare "$out"/experiments/compatible-*.json "$out"/ex
 
 ## M4　批量实验与逐例比较
 
-**验证记录**　自托管 4.107.0，沿用 M2 环境执行 `go test -count=1 -run 'TestInventory|TestLiveExperiments' -v ./langfuse`。真实 batch.Run 的 baseline-d8ba3a57 和 candidate-43d8c3b1 各两轮。experiment-items API 逐个核对 4 个实验的 8 个根、独立 Trace、数据集、用例、脱敏输入输出和任务分。UI 以 baseline 为基准对比 r1，2 个用例均配对，100% → 50%，回归 1 项。batch.Compare 两轮合计 2 次回归、2 次共同通过。归档恢复、错配、缺失、暂停、取消及部分失败由本地测试验证。
+**验证记录**　提交 66c6f74。自托管 4.107.0，沿用 M2 环境执行 `go test -count=1 -run 'TestInventory|TestLiveExperiments' -v ./langfuse`。真实 batch.Run 的 baseline-d8ba3a57 和 candidate-43d8c3b1 各两轮。experiment-items API 逐个核对 4 个实验的 8 个根、独立 Trace、数据集、用例、脱敏输入输出和任务分。UI 以 baseline 为基准对比 r1，2 个用例均配对，100% → 50%，回归 1 项。batch.Compare 两轮合计 2 次回归、2 次共同通过。归档恢复、错配、缺失、暂停、取消及部分失败由本地测试验证。
 
 ### 实施任务
 

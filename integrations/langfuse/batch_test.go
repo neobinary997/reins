@@ -27,7 +27,7 @@ func batchFixture(t *testing.T) batch.Result {
 	for _, id := range []string{"a", "b", "c", "d"} {
 		a.Cases = append(a.Cases, eval.CaseSpec{ID: id, Required: []string{"check"}})
 		s := batch.ArchivedSample{Round: 1, CaseID: id, RunID: "run-" + id, Status: batch.Completed, StopReason: trace.Completed}
-		s.Report = &eval.Report{CaseID: id, RunID: s.RunID, Results: []eval.Result{{Name: "check", Verdict: eval.Verdict{Status: eval.Pass, Reason: "SECRET_reason"}}}}
+		s.Report = &eval.Report{Summary: trace.Summary{Steps: 1, ModelCalls: 1, Attempts: 1}, CaseID: id, RunID: s.RunID, Results: []eval.Result{{Name: "check", Verdict: eval.Verdict{Status: eval.Pass, Reason: "SECRET_reason"}}}}
 		a.Samples = append(a.Samples, s)
 	}
 	a.Samples[2].Report = nil
@@ -72,10 +72,14 @@ func TestBatchReject(t *testing.T) {
 	for name, change := range map[string]func(*batch.Result){
 		"foreign trace": func(b *batch.Result) { b.Samples[2].Input.Trace = run("foreign") },
 		"wrong case":    func(b *batch.Result) { b.Samples[2].Input.Case.ID = "a" },
-		"wrong report":  func(b *batch.Result) { b.Samples[1].Report.RunID = "foreign" },
-		"duplicate":     func(b *batch.Result) { b.Samples[2] = b.Samples[1] },
-		"revision":      func(b *batch.Result) { b.SuiteRevision = "v2" },
-		"paused":        func(b *batch.Result) { b.Samples[2].Input.Trace.Status = trace.Paused },
+		"changed usage": func(b *batch.Result) {
+			n := int64(42)
+			b.Samples[1].Input.Trace.Steps[0].ModelCall.Attempts[0].InputTokens = &n
+		},
+		"wrong report": func(b *batch.Result) { b.Samples[1].Report.RunID = "foreign" },
+		"duplicate":    func(b *batch.Result) { b.Samples[2] = b.Samples[1] },
+		"revision":     func(b *batch.Result) { b.SuiteRevision = "v2" },
+		"paused":       func(b *batch.Result) { b.Samples[2].Input.Trace.Status = trace.Paused },
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := batchFixture(t)

@@ -172,7 +172,7 @@ CSV 修复使用[示例的 Docker 隔离](../examples/coding/README.md#用百炼
 
 ## 运行与统计
 
-Qwen 与 DeepSeek 并行测量，每个模型内部串行。每套完整轮换共有六组。依次从 `full`、`compact`、`replaced`、`recoverable`、`conditional`、`partial` 开始，按表中顺序循环，让每种策略各排在每个位置一次。每组对六种策略分别调用一次 [`batch.Run`](batch.md)，每批串行运行三个任务，样本超时 3 分钟。用 `batch.Compare` 在组内两两配对，十五种配对共用这六批结果。
+实测时并行启动 Qwen 与 DeepSeek 的测试进程，单次 `TestLiveContextCompression` 只运行指定的一个模型。每套完整轮换共有六组。依次从 `full`、`compact`、`replaced`、`recoverable`、`conditional`、`partial` 开始，按表中顺序循环，让每种策略各排在每个位置一次。每组对六种策略分别调用一次 [`batch.Run`](batch.md)，每批串行运行三个任务。单个样本超时 3 分钟，同组 18 个样本共用 10 分钟期限。用 `batch.Compare` 在组内两两配对，十五种配对共用这六批结果。
 
 先按任务核对是否正常结束、通过数和回归。再用[配对统计](batch.md#跨轮统计比较)核对完整的 Token 用量。比较用量时只统计同模型、同顺序、同用例且参与比较的策略都通过的样本。步数耗尽算未达标，缺报告或证据不足时保留未知。测试程序运行成功表示完成测量，各任务判定见 `outcome`。
 

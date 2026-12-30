@@ -105,7 +105,7 @@ func Run(ctx context.Context, suite Suite, opts Options, prepare Prepare) (Resul
 
 **重置的验收标准是下一次运行看不见上一次的改动。** 可以为每个样本复制项目、恢复数据库快照或分配隔离的租户。只读查询可以复用不可变数据和并发安全的 Agent，省略 `Collect` 和 `Close`。会话、可写目录、工具状态和有游标的预设模型须按样本隔离。预热缓存只共享可信的只读内容。
 
-例如只读查询可以把 [`Agent.RunWith`](../agent.go) 包成一次调用。下面的 `agent` 和 `opts` 由应用提供。若用 `eval.OutputEquals` 检查答案，应用需要在 `opts.Capture` 中保留最终回答。
+例如只读查询可以把 [`Agent.RunWith`](../agent.go) 包成一次调用。下面的 `agent` 和 `opts` 由应用提供，示例不启用暂停。若用 `eval.OutputEquals` 检查答案，应用需要在 `opts.Capture` 中保留最终回答。
 
 ```go
 prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, error) {
@@ -118,6 +118,8 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 }
 ```
 
+**启用检查点时，先处理 `result.Pause`。** [批量执行器](../batch/sample.go)只接收 Trace 和错误。直接返回暂停中的 Trace 和 `nil` 会让样本继续采集、[评测当前快照](evaluation.md#准备输入)并清理环境，样本状态可能已是 `completed`。若要评测整次运行，在 `Environment.Run` 内完成[恢复](checkpoints.md#查看和恢复)后再返回，等待时间计入样本超时。需要跨进程等待人工审批时，可由应用单独管理运行和环境，结束后再离线评测。
+
 [双用例验收](../examples/coding/README.md#批量评测与跨轮隔离)每轮从原始副本修复 CSV，再执行只读查询。共享目录的对照组会在后续轮次检测到上次写入的标记和隐藏测试。工具因沙箱故障需要中止运行时，可在 `Run` 中派生子上下文，只中止本次执行。独立测试放在 `Collect`，评测由 SDK 调用一次。
 
 ## 调度、错误和取消
@@ -129,7 +131,7 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 | 准备失败 | 跳过 Run。若同时返回了 `Close`，仍执行清理。尚未交还的资源由准备函数自行释放。其他样本继续 |
 | Run 出错或耗尽步数 | Go 错误与 Trace 分开保留。出错时跳过外部验收，若已有有效 Trace 且上下文可用，仍做离线检查。未启动时返回 `trace.Run{}` 和错误，不生成报告。步数耗尽沿用[受控停止](execution.md#读取运行结果)，可正常收集证据。应用可把正常结束列为必选检查 |
 | 验收失败或采集出错 | 测试断言失败应交回有效报告。采集过程出错则记录错误，保留已确认的证据，继续不依赖缺失证据的检查。`Report.Errors` 单独展示 |
-| 单个样本超时 | 停止启动该样本的后续工作，等待已启动调用协作退出，保留部分 Trace 或报告，清理后继续下一项 |
+| 单个样本超时 | 停止启动该样本的后续工作，等待已启动调用协作退出，保留部分 Trace 或报告。超时本身不阻止后续调度，清理失败仍会停止调度 |
 | 父上下文取消 | 停止分配，在每个阶段调用前再次检查。未开始的样本保留计划，标记 `not_started`。等待已启动的工作退出和清理，返回部分结果及可用 `errors.Is` 判断的上下文错误 |
 | 清理失败 | 停止准备新样本，返回部分结果及清理错误。已有的任务判定和报告仍然有效 |
 | 契约错误 | 准备成功却未提供 `Run`、执行成功却没有有效 Trace、重复 Run ID 或证据归属冲突都属于无效输入。停止分配，保留排查信息，拒绝把有冲突的批次导出为有效实验 |
@@ -144,7 +146,7 @@ prepare := func(_ context.Context, sample batch.Sample) (batch.Environment, erro
 
 `Status` 区分 `not_started`、`completed`、`error`、`timeout` 和 `canceled`。`Outcome` 沿用已有[必选检查规则](experiments.md#应用指定验收条件)，缺报告为 `unknown`。正常跑完且测试失败的样本是 `completed` 和 `fail`。验收通过后清理失败是 `error` 和 `pass`。若取消后清理也失败，保留取消和清理两项事实。
 
-执行器在内存中保留每个已启动 Run 的 `eval.Input` 快照，便于排查和重评。Run 返回时立即复制 Trace，采集返回时立即复制证据。引用临时文件的产物须在清理前转存。大批次需考虑内存开销。
+`SampleResult.Input` 在内存中保留 `eval.Input` 快照，便于排查和重评。执行器在 `Run` 返回时复制 Trace，在 `Collect` 返回时复制证据。若运行未启动，`Run` 返回零值 Trace 和错误，`Input` 为 `nil`。引用临时文件的产物须在清理前转存。大批次需考虑内存开销。
 
 ### 生成实验
 

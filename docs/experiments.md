@@ -68,7 +68,7 @@ func Compare(baseline, candidate Experiment) (Comparison, error)
 | `Cases` | 运行前确定的用例清单。每项有稳定 ID 和至少一个必须通过的检查名。即使两边都漏跑了某个用例，清单也能让它出现在报告里 |
 | `Reports` | 已取得的 [`eval.Report`](../eval/eval.go) 列表，可以为空。用 `CaseID` 对应计划，用 `RunID` 回查 Trace。首版每个用例每侧最多一份报告 |
 
-例如比较提示词时，提示词版本属于 `Variant`，用户任务和验收测试属于 `SuiteRevision`。检查同名但判定条件改变也要更新 `SuiteRevision`。SDK 能核对声明是否一致，实际环境是否按声明准备由应用保证。[Agent ID](../agent.go) 标识一次构造出来的实例，无法承担配置版本的职责。
+例如比较提示词时，提示词版本属于 `Variant`，用户任务和验收测试属于 `SuiteRevision`。检查同名但判定条件改变也要更新 `SuiteRevision`。SDK 能核对声明是否一致，实际环境是否按声明准备由应用保证。`Trace.AgentID` 标识[启动运行的 Agent 实例](../agent.go)，[跨进程恢复](checkpoints.md#事件与-trace)时仍保留原值，无法承担配置版本的职责。
 
 ### 与现有归档衔接
 
@@ -143,7 +143,7 @@ func Compare(baseline, candidate Experiment) (Comparison, error)
 效率汇总先回答“同样完成任务，哪版消耗更少”。只选两边都通过的用例，每个指标再独立筛选两侧都有可靠数据的配对。失败、漏跑或提前停止导致的低消耗容易使均值失真，逐例仍可查看所有已记录的消耗。
 
 - 输入和输出分别要求两侧 [`Usage`](../trace/summary.go) 的对应完整标识为真。明确的零可参与均值，已知小计只作展示。
-- 耗时取 `Summary.Duration`，不含环境准备和独立验收。两侧都大于零才纳入。现有汇总无法区分零耗时和时间戳缺失，首版保守舍弃零值。
+- 耗时取 `Summary.Duration`，包含运行期间等待审批或交接的时间，不含环境准备和独立验收。两侧都大于零才纳入。现有汇总无法区分零耗时和时间戳缺失，首版保守舍弃零值。
 - `Metrics.InputTokens`、`OutputTokens`、`Duration` 分别提供 `Pairs`、`BaselineMean`、`CandidateMean` 和 `Delta`。耗时单位为纳秒。`Pairs` 为零时，后三项均为 nil。计数或耗时为负的报告视为无效输入。
 - 每个指标先精确累计，用总量之差除以配对数得到差值，最后才转为 `float64`。即使很大的两个均值舍入后相同，差值仍可能非零。步骤、尝试和工具计数只显示逐例可见值。单次观测不支持稳定性或因果结论。
 

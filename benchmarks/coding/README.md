@@ -4,7 +4,7 @@
 
 ## 离线复验
 
-在仓库根目录执行。需要 Go 1.22 或更高版本、Git、tar，以及任务中指定的修复提交和父提交。无需切换分支、Docker 或模型凭证。
+在仓库根目录执行。需要 Go 1.22 或更高版本、Git，以及任务中指定的修复提交和父提交。无需切换分支、Docker 或模型凭证。
 
 ```sh
 REINS_TEST_HISTORY=1 go test -count=1 -v ./benchmarks/coding
@@ -29,6 +29,14 @@ REINS_TEST_HISTORY=1 go test -count=1 -v ./benchmarks/coding
 | [批量执行误收暂停记录](testdata/batch-paused-run/prompt.md) · `80d6e2a` | 核对采集、评测、清理、并发调度与导出，保留快照供单独评测 | 只检查暂停状态，漏掉仅有暂停原因的记录 |
 
 CSV 原版没有后来新增的判定函数。[验收补丁](testdata/csv-acceptance-order/acceptance/reorder.patch)仅在临时副本的评测器返回报告前改变结果排列或移除一项。[验收测试](testdata/csv-acceptance-order/acceptance/order_test.go)通过已有命令入口验证结果，允许不同的修复写法。
+
+## 从任务到独立工作区
+
+[任务加载器](task.go)按目录名读取整套任务。加载阶段检查清单、题面、对照补丁和验收文件，不访问 Git。任一题无效时返回带任务 ID 的错误，避免只跑剩下几题。
+
+[工作区](workspace.go)用 `git archive` 从修复前的提交读取清单指定的文件。每个样本独占一份内存副本，文件名使用项目相对路径。当前三个项目只需 UTF-8 文本，每个文件上限 1 MiB。符号链接、硬链接、重复文件、越界路径和 Git 元数据路径会使准备失败。
+
+复验时，每组从内存导出到新的临时目录，使用后删除。一次导出看不到其他副本安装的验收文件，也不会随之后的编辑变化。运行历史测试只使用可信代码，临时目录本身不提供进程隔离。
 
 ## 如何提取一题
 

@@ -1,8 +1,8 @@
-// Package coding verifies trusted historical fixtures without running an agent.
 package coding
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,16 +12,6 @@ import (
 	"strings"
 	"testing"
 )
-
-type task struct {
-	Fix            string
-	Package        string
-	ReferenceFiles []string
-	Paths          []string
-	PublicTest     string
-	AcceptanceTest string
-	Failure        string
-}
 
 func read(t *testing.T, path string) []byte {
 	t.Helper()
@@ -47,33 +37,12 @@ func command(t *testing.T, dir string, input []byte, name string, args ...string
 }
 
 func TestHistoricalTasks(t *testing.T) {
-	// A shallow checkout can validate the task definitions without fetching history.
-	dirs, err := os.ReadDir("testdata")
-	if err != nil || len(dirs) == 0 {
-		t.Fatalf("no tasks: %v", err)
+	tasks, err := loadTasks("testdata")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, entry := range dirs {
-		t.Run(entry.Name(), func(t *testing.T) {
-			dir := filepath.Join("testdata", entry.Name())
-			var spec task
-			decoder := json.NewDecoder(bytes.NewReader(read(t, filepath.Join(dir, "task.json"))))
-			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&spec); err != nil {
-				t.Fatal(err)
-			}
-			if len(spec.Fix) != 40 || len(spec.Paths) == 0 || spec.Package == "" || len(spec.ReferenceFiles) == 0 ||
-				spec.PublicTest == "" || spec.AcceptanceTest == "" || spec.Failure == "" {
-				t.Fatal("incomplete task definition")
-			}
-			for _, name := range []string{"prompt.md", "regression.patch"} {
-				if len(bytes.TrimSpace(read(t, filepath.Join(dir, name)))) == 0 {
-					t.Fatalf("empty %s", name)
-				}
-			}
-			files, err := os.ReadDir(filepath.Join(dir, "acceptance"))
-			if err != nil || len(files) == 0 {
-				t.Fatalf("no acceptance files: %v", err)
-			}
+	for _, spec := range tasks {
+		t.Run(spec.ID, func(t *testing.T) {
 			if os.Getenv("REINS_TEST_HISTORY") != "1" {
 				t.Skip("set REINS_TEST_HISTORY=1 in a checkout with the pinned Git history")
 			}
@@ -83,20 +52,34 @@ func TestHistoricalTasks(t *testing.T) {
 			t.Setenv("GOFLAGS", "")
 			t.Setenv("REINS_TEST_DOCKER", "")
 			t.Setenv("DASHSCOPE_API_KEY", "")
-			args := []string{"archive", "--format=tar", spec.Fix + "^", "--", "go.mod"}
-			snapshot := command(t, "../..", nil, "git", append(args, spec.Paths...)...)
+			w, err := spec.workspace(context.Background(), "../..")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join("testdata", spec.ID)
+			files, err := os.ReadDir(filepath.Join(dir, "acceptance"))
+			if err != nil {
+				t.Fatal(err)
+			}
 			for _, variant := range []string{"original", "reference", "regression"} {
 				t.Run(variant, func(t *testing.T) {
-					verify(t, dir, spec, snapshot, variant, files)
+					verify(t, dir, spec, w, variant, files)
 				})
 			}
 		})
 	}
 }
 
-func verify(t *testing.T, dir string, spec task, snapshot []byte, variant string, files []os.DirEntry) {
-	work := t.TempDir()
-	command(t, work, snapshot, "tar", "-xf", "-")
+func verify(t *testing.T, dir string, spec task, w *workspace, variant string, files []os.DirEntry) {
+	work, err := w.materialize(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(work); err != nil {
+			t.Error(err)
+		}
+	})
 	switch variant {
 	case "reference":
 		for _, name := range spec.ReferenceFiles {

@@ -245,11 +245,20 @@ func (t *tree) step(root *ot.Span, r trace.Run, st trace.Step, i int) {
 			t.add(model, "attempt", fmt.Sprintf("%s/%d", path, j+1), a.Record, time.Time{}, attrs...)
 		}
 	}
+	// Both the tool request and its execution follow the model reply.
+	toolBounds := st.Record
+	if !m.EndedAt.IsZero() {
+		toolBounds.StartedAt = m.EndedAt
+	}
 	for j, c := range st.ToolCalls {
-		t.validate(c.Record, st.Record, c.StepID)
-		if !c.RequestedAt.IsZero() && (!validTime(c.RequestedAt) || c.RequestedAt.Before(st.StartedAt) || !st.EndedAt.IsZero() && c.RequestedAt.After(st.EndedAt) || !c.StartedAt.IsZero() && c.RequestedAt.After(c.StartedAt) || !c.EndedAt.IsZero() && c.RequestedAt.After(c.EndedAt)) {
-			t.invalid = true
+		window := toolBounds
+		if !c.RequestedAt.IsZero() {
+			if !validTime(c.RequestedAt) || c.RequestedAt.Before(window.StartedAt) || c.RequestedAt.After(window.EndedAt) {
+				t.invalid = true
+			}
+			window.StartedAt = c.RequestedAt
 		}
+		t.validate(c.Record, window, c.StepID)
 		attrs := t.label("gen_ai.tool.name", c.Name)
 		attrs = append(attrs, flag("reins.started", !c.StartedAt.IsZero()))
 		attrs = append(attrs, t.enum("reins.approval", c.Approval, "approved", "rejected", "pending")...)

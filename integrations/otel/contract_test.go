@@ -179,7 +179,7 @@ func TestResponseAndRedaction(t *testing.T) {
 		m.Reply.Text = "SECRET_reply"
 		m.Input.Text = "SECRET_source"
 		m.Attempts[0].Provider = "SECRET_provider"
-		r.Steps[0].ToolCalls = []trace.ToolCall{{RequestedAt: r.StartedAt, Name: "SECRET_tool", Arguments: trace.Content{Text: "SECRET_args"}, Result: trace.Content{Text: "SECRET_result"}}}
+		r.Steps[0].ToolCalls = []trace.ToolCall{{RequestedAt: r.EndedAt, Name: "SECRET_tool", Arguments: trace.Content{Text: "SECRET_args"}, Result: trace.Content{Text: "SECRET_result"}}}
 		before := r.Clone()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		out, err := e.Export(ctx, r)
@@ -367,5 +367,43 @@ func TestUntimedModelUsage(t *testing.T) {
 		if _, err := e.Export(t.Context(), r); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestToolAfterModel(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		valid bool
+	}{{"early request", false}, {"early start", false}, {"early end", false}, {"at reply", true}, {"unknown reply time", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := sample()
+			r.Status, r.StopReason = trace.Stopped, trace.StepLimit
+			st := &r.Steps[0]
+			m := &st.ModelCall
+			m.FinishReason = "tool_calls"
+			at := m.EndedAt
+			before := at.Add(-time.Nanosecond)
+			tool := trace.ToolCall{Record: trace.Record{ID: "tool", Status: trace.Succeeded, StartedAt: at, EndedAt: at}, StepID: st.ID, RequestedAt: at}
+			switch tc.name {
+			case "early request":
+				tool.RequestedAt = before
+			case "early start":
+				tool.RequestedAt, tool.StartedAt = time.Time{}, before
+			case "early end":
+				tool.RequestedAt, tool.StartedAt, tool.EndedAt = time.Time{}, time.Time{}, before
+			case "unknown reply time":
+				m.EndedAt = time.Time{}
+			}
+			st.ToolCalls = []trace.ToolCall{tool}
+			e := receive(t, func(*collector.ExportTraceServiceRequest) {
+				if !tc.valid {
+					t.Error("sent invalid trace")
+				}
+			})
+			out, err := e.Export(t.Context(), r)
+			if tc.valid && (err != nil || out.State != otel.Accepted) || !tc.valid && (!errors.Is(err, otel.ErrInput) || out.State != otel.NotAttempted) {
+				t.Fatal(out, err)
+			}
+		})
 	}
 }

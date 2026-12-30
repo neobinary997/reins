@@ -19,7 +19,16 @@ func (x *Execution) generate(ctx context.Context, req model.Request, step *trace
 	}
 	snapshot := model.Request{Messages: CloneMessages(req.Messages), Tools: cloneDefinitions(req.Tools), System: req.System}
 	x.emit(ctx, trace.ModelStarting, step.ID, call.Record, call.Model, "")
-	if err := ctx.Err(); err != nil {
+	// Claim queued input only at dispatch, after the last cancelable hook.
+	err := ctx.Err()
+	if err == nil && step.Number > 1 && x.TakeSteering != nil {
+		var extra []model.Message
+		extra, err = x.TakeSteering(ctx)
+		x.Messages = append(x.Messages, extra...)
+		req.Messages = append(req.Messages, extra...)
+		snapshot.Messages = append(snapshot.Messages, extra...)
+	}
+	if err != nil {
 		finishRecord(&call.Record, trace.ContextCanceled)
 		step.ModelCall = call
 		x.emit(ctx, trace.ModelFinished, step.ID, call.Record, call.Model, "")
@@ -35,13 +44,6 @@ func (x *Execution) generate(ctx context.Context, req model.Request, step *trace
 				emit(stepID, text)
 			}
 		}
-	}
-	// Claim queued input only at dispatch, after the last cancelable hook.
-	if step.Number > 1 && x.TakeSteering != nil {
-		extra := x.TakeSteering(ctx)
-		x.Messages = append(x.Messages, extra...)
-		req.Messages = append(req.Messages, extra...)
-		snapshot.Messages = append(snapshot.Messages, extra...)
 	}
 	call.StartedAt = time.Now()
 	reply, err := x.Model.Generate(ctx, snapshot)

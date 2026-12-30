@@ -158,3 +158,44 @@ func TestSteeringInterruptedAfterDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Simulate cancellation just after the first dispatch check, before the
+// steering queue can be claimed.
+type cancelAtClaim struct {
+	context.Context
+	cancel context.CancelFunc
+	armed  bool
+}
+
+func (c *cancelAtClaim) Err() error {
+	err := c.Context.Err()
+	if c.armed {
+		c.armed = false
+		c.cancel()
+	}
+	return err
+}
+
+func TestSteeringCanceledClaim(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &cancelAtClaim{Context: parent, cancel: cancel}
+	var q reins.Steering
+	q.Submit("pending")
+	calls := 0
+	a, err := reins.New(reins.Model{Name: "script", Generate: func(context.Context, reins.Request) (reins.Reply, error) {
+		calls++
+		return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{{ID: "a", Name: "lookup", Arguments: json.RawMessage("{}")}}}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := a.RunWith(ctx, "lookup", reins.RunOptions{Steering: &q, Observe: func(_ context.Context, e reins.Event) {
+		if e.Kind == reins.ModelStarting && calls == 1 {
+			ctx.armed = true
+		}
+	}})
+	if err != context.Canceled || calls != 1 || done.Trace.Summary().ModelCalls != 1 || !reflect.DeepEqual(q.Pending(), []string{"pending"}) {
+		t.Fatalf("calls=%d pending=%v err=%v", calls, q.Pending(), err)
+	}
+}

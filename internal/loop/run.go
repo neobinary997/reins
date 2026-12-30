@@ -42,7 +42,7 @@ type Execution struct {
 	ToolParallelism int
 	ParallelTools   []string
 	PrepareMessages func(context.Context, model.Request) ([]model.Message, error)
-	TakeSteering    func(context.Context) []model.Message
+	TakeSteering    func(context.Context) ([]model.Message, error)
 	ToolContext     func(context.Context, string, model.ToolCall) (context.Context, func())
 
 	Trace    trace.Run

@@ -43,16 +43,16 @@ func (q *Steering) Pending() []string {
 	return out
 }
 
-func (q *Steering) take(ctx context.Context) []Message {
+func (q *Steering) take(ctx context.Context) ([]Message, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if ctx.Err() != nil {
-		return nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	out := make([]Message, len(q.items))
 	for i, item := range q.items {
 		out[i] = Message{Role: RoleUser, Text: *item}
 	}
 	q.items = nil
-	return out
+	return out, nil
 }

@@ -1,7 +1,7 @@
 <h1 align="center"><img src="docs/assets/reins.png" width="96" height="96" alt="马头和缰绳组成的字母 R"><br>Reins</h1>
 
 <p align="center"><strong>Run agents in Go. Trace each step. Catch regressions.</strong></p>
-<p align="center"><a href="https://github.com/neobinary997/reins/releases/tag/v0.2.0">v0.2.0</a> · <a href="go.mod">核心 SDK Go 1.22+</a> · <a href="integrations/go.mod">可选集成 Go 1.26+</a> · <a href="LICENSE">Apache-2.0</a></p>
+<p align="center"><a href="https://github.com/neobinary997/reins/releases/tag/v0.3.0">v0.3.0</a> · <a href="go.mod">核心 SDK Go 1.22+</a> · <a href="integrations/go.mod">可选集成 Go 1.26+</a> · <a href="LICENSE">Apache-2.0</a></p>
 
 **Reins 是一个可嵌入 Go 应用的 Agent Harness SDK。** 你提供模型和工具，Reins 负责多轮调用、执行控制和会话历史。保存执行轨迹（Trace）和测试报告等证据后，你可以离线复查结果，逐个比较新版 Agent 在哪些任务上有改善，在哪些任务上出现了回归。
 
@@ -31,7 +31,7 @@ go run ./examples/coding
 执行 Agent、离线评测和比较实验只需安装核心 SDK。它支持 Go 1.22+，仅依赖标准库。需要把结果导出到外部平台时，见[可选集成](#opentelemetry-与-langfuse)。
 
 ```sh
-go get github.com/neobinary997/reins@v0.2.0
+go get github.com/neobinary997/reins@v0.3.0
 ```
 
 将模型和工具传给 `reins.New`，得到可复用的 Agent。通过 `ctx` 控制取消和超时。
@@ -136,11 +136,10 @@ TestCompatibility pass fail
 
 ## OpenTelemetry 与 Langfuse
 
-可选的 `integrations` 模块需要 Go 1.26+。在应用项目中运行以下命令，将两个模块都安装到 v0.2.0。
+可选的 `integrations` 模块需要 Go 1.26+。在应用项目中运行以下命令，将两个模块都安装到 v0.3.0。
 
 ```sh
-go get github.com/neobinary997/reins@v0.2.0 
-go get github.com/neobinary997/reins/integrations@v0.2.0
+go get github.com/neobinary997/reins@v0.3.0 github.com/neobinary997/reins/integrations@v0.3.0
 ```
 
 | 用途 | 调用方式 | 示例与指南 |
@@ -175,7 +174,7 @@ go get github.com/neobinary997/reins/integrations@v0.2.0
 
 ## 文档与验证
 
-- **安装与升级**　[v0.2.0 发布说明](docs/releases/v0.2.0.md) · [使用本地源码](docs/releases/v0.2.0.md#使用源码) · [更新日志](CHANGELOG.md)
+- **安装与升级**　[v0.3.0 发布说明](docs/releases/v0.3.0.md) · [使用本地源码](docs/releases/v0.2.0.md#使用源码) · [更新日志](CHANGELOG.md)
 - **接入应用**　[自定义模型与工具](docs/execution.md#接入自定义模型和工具) · [会话与历史](docs/execution.md#会话与历史快照) · [审批与跨进程恢复](docs/checkpoints.md)
 - **验证结果**　[离线评测](docs/evaluation.md) · [实验比较](docs/experiments.md) · [批量执行](docs/batch.md) · [示例性能实测](docs/performance-results.md)
 - **了解实现**　[架构原则](docs/principles.md) · [包与目录](docs/design.md#包与目录) · [开发指南](docs/development.md) · [兼容性约定](docs/execution.md#兼容性)
@@ -186,7 +185,7 @@ go get github.com/neobinary997/reins/integrations@v0.2.0
 
 ## Roadmap
 
-[v0.3.0-rc.1 候选版](docs/releases/v0.3.0-rc.1.md)已离线验证会话恢复、审批期间取消、拒绝理由、结构体工具、有限并行、工具进度、运行中插话和逐步准备消息。[版本计划与验收](docs/v0.3.0-plan.md)记录了具体范围。独立编程助手 [Spur](https://github.com/neobinary997/spur) 已在独立仓库使用公开候选版完成 M5.3 本地集成验收，覆盖终端、工作区和本地存储。[查看 SDK 调研与设计依据](docs/agent-sdk-landscape.md)。
+[v0.3.0](docs/releases/v0.3.0.md)已离线验证会话恢复、审批期间取消、拒绝理由、结构体工具、有限并行、工具进度、运行中插话和逐步准备消息。[版本计划与验收](docs/v0.3.0-plan.md)记录了具体范围。独立编程助手 [Spur](https://github.com/neobinary997/spur) 已在独立仓库使用公开候选版完成 M5.3 本地集成验收，覆盖终端、工作区和本地存储。[查看 SDK 调研与设计依据](docs/agent-sdk-landscape.md)。
 
 评测方面，计划在同一任务集上分别比较模型和提示词，记录逐例回归、通过率和资源消耗。现有的[单题试跑](benchmarks/coding/efficiency.md#qwen-单题试跑)仅供探索。
 

@@ -1,6 +1,6 @@
 # 在 Langfuse 查看运行和回归
 
-按[安装说明](../releases/v0.2.0.md#安装发布版本)安装集成模块后，导入 `github.com/neobinary997/reins/integrations/langfuse`。实测 Go 1.26.0、1.27.5 和自托管 Langfuse OSS 4.107.0，OpenAPI 4。Cloud 和旧版认证未验证。**同一个 Run 在同一个项目中只上传一次 Trace**。首次上传时选择独立 Trace 或实验，后续通过 `ExportReport` 补分。重复上传 Trace 在该版本会产生重复观测。
+按[安装说明](../releases/v0.3.0.md#安装发布版本)安装集成模块后，导入 `github.com/neobinary997/reins/integrations/langfuse`。实测 Go 1.26.0、1.27.5 和自托管 Langfuse OSS 4.107.0，OpenAPI 4。Cloud 和旧版认证未验证。**同一个 Run 在同一个项目中只上传一次 Trace**。首次上传时选择独立 Trace 或实验，后续通过 `ExportReport` 补分。重复上传 Trace 在该版本会产生重复观测。
 
 ## 本机复现
 

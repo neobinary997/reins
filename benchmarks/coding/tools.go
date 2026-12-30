@@ -16,6 +16,40 @@ import (
 
 const maxToolOutput = 32 << 10
 
+// tools binds the five tools to one run. A sandbox failure cancels the run
+// with its cause, while code failures remain actionable tool results.
+func (w *workspace) tools(publicTest string, abort context.CancelCauseFunc) []reins.Tool {
+	return append(w.fileTools(), reins.Tool{
+		Definition: reins.ToolDefinition{
+			Name:        "run_tests",
+			Description: "Run all public Go tests in " + w.pkg + " or one exact top-level test by name. No shell commands or patterns.",
+			Parameters:  json.RawMessage(`{"type":"object","properties":{"test":{"type":"string","pattern":"^Test[A-Z0-9_][A-Za-z0-9_]*$","maxLength":256}},"additionalProperties":false}`),
+		},
+		Execute: func(ctx context.Context, raw json.RawMessage) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			var test *string
+			if arguments(raw, map[string]any{"test": &test}) != nil || test != nil && (len(*test) > 256 || !testName.MatchString(*test)) {
+				return "Use {} for all public tests or provide one exact test name.", errors.New("invalid run_tests arguments")
+			}
+			var filter string
+			if test != nil {
+				filter = *test
+			}
+			report, err := w.publicTests(ctx, publicTest, filter)
+			if err != nil {
+				abort(err)
+				return "Test environment unavailable.", err
+			}
+			if report.Outcome != "pass" {
+				return report.Feedback, errors.New(report.Outcome)
+			}
+			return report.Feedback, nil
+		},
+	})
+}
+
 // fileTools belongs to one sample. The Reins loop invokes its tools serially.
 func (w *workspace) fileTools() []reins.Tool {
 	tool := func(name, description, schema string, run func(context.Context, json.RawMessage) (string, error)) reins.Tool {

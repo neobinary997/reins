@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -85,6 +86,51 @@ exec sleep 30`)
 	}
 	if got := string(read(t, filepath.Join(dir, "removed"))); got != "rm -f "+strings.Repeat("0", 63)+"1" {
 		t.Fatalf("wrong cleanup: %s", got)
+	}
+}
+
+func TestDockerLiveCancellation(t *testing.T) {
+	if os.Getenv("REINS_TEST_DOCKER") != "1" {
+		t.Skip("requires the local Docker image")
+	}
+	root := t.TempDir()
+	w := &workspace{files: map[string]string{
+		"go.mod":             "module example.org/probe\n\ngo 1.22\n",
+		"probe/wait_test.go": "package probe\nimport (\"testing\"; \"time\")\nfunc TestWait(t *testing.T) { time.Sleep(time.Minute) }\n",
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := w.writeFiles(ctx, filepath.Join(root, "src")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := dockerTest(ctx, root, "probe", "")
+		done <- err
+	}()
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("test exited before cancellation: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		data, _ := os.ReadFile(filepath.Join(root, "cid"))
+		id := strings.TrimSpace(string(data))
+		if len(id) != 64 {
+			continue
+		}
+		out, err := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Running}}", id).Output()
+		if err != nil || strings.TrimSpace(string(out)) != "true" {
+			continue
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected canceled test, got %v", err)
+		}
+		if out := command(t, root, nil, "docker", "ps", "-aq", "--filter", "id="+id); len(out) != 0 {
+			t.Fatalf("test container %s still exists", id)
+		}
+		return
 	}
 }
 

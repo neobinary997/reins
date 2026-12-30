@@ -186,6 +186,8 @@ go get github.com/neobinary997/reins/integrations@v0.2.0
 
 ## Roadmap
 
-下一步计划在同一任务集上分别比较模型和提示词，记录逐例回归、通过率和资源消耗。现有的[单题试跑](benchmarks/coding/efficiency.md#qwen-单题试跑)仅供探索。
+[v0.3.0 计划](docs/v0.3.0-plan.md)从独立编程助手 [Spur](https://github.com/neobinary997/spur) 的接入反馈出发，优先解决会话恢复、审批期间取消和拒绝理由传递，再完善工具调度、运行中交互与上下文管理。Reins 提供通用执行能力，Spur 负责终端、工作区工具和本地存储。[查看 SDK 调研与设计依据](docs/agent-sdk-landscape.md)。
+
+评测方面，计划在同一任务集上分别比较模型和提示词，记录逐例回归、通过率和资源消耗。现有的[单题试跑](benchmarks/coding/efficiency.md#qwen-单题试跑)仅供探索。
 
 Reins 意为“缰绳”。[标志](docs/assets/reins.png)用马头和缰绳勾出字母 R。项目采用 [Apache License 2.0](LICENSE)。

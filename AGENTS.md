@@ -8,6 +8,7 @@ Reins 是可嵌入 Go 应用的 Agent Harness SDK，核心包保持领域无关�
 ## 按任务读取
 
 - 确认产品范围和进度时，查 [README](README.md)。只有验证通过的能力才能标为已完成。
+- 开发 v0.3.0 或处理 Spur 集成反馈时，先看[版本计划与交接](docs/v0.3.0-plan.md)，区分 SDK 和独立应用的职责及验收进度。
 - 决定功能归属、依赖或公开 API 时，先读[架构原则](docs/principles.md)。
 - 修改 Go 行为时，对照[核心设计与验收标准](docs/design.md)的相关章节和[实现约定](docs/development.md#实现约定)。
 - 修改评测器、验收条件或基准任务时，查阅[离线评测](docs/evaluation.md)和[端到端验收](docs/development.md#端到端验收)。

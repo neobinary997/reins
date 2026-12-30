@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -28,53 +29,99 @@ func (x *Execution) executeBatch(ctx context.Context, calls []model.ToolCall, st
 	return x.dispatch(ctx, calls, step, 0, nil)
 }
 
+type toolOutcome struct {
+	content string
+	err     error
+}
+
+// Only tool bodies may overlap. The dispatcher owns policy, callbacks,
+// checkpoints and ordered publication of results, including on cancellation.
 func (x *Execution) dispatch(ctx context.Context, calls []model.ToolCall, step *trace.Step, start int, decision *bool) (trace.StopReason, error) {
-	// Once dispatch stops, callbacks cannot change why the remaining calls
-	// were skipped. Late cancellation is still visible in the returned error.
 	reason := trace.Completed
 	var failure error
+	addFailure := func(err error) {
+		if failure == nil {
+			failure = err
+		} else if err != nil {
+			failure = errors.Join(failure, err)
+		}
+	}
+	complete := func(record *trace.ToolCall, out toolOutcome) {
+		record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, out.err)
+		if record.Status == trace.Canceled {
+			reason = trace.ContextCanceled
+			addFailure(out.err)
+			out.content = ""
+		}
+		x.finishTool(ctx, record, model.ToolResult{CallID: record.CallID, Content: out.content}, reason)
+	}
+	var jobs []<-chan toolOutcome
+	flush := func(end int) {
+		for j, done := range jobs {
+			complete(&step.ToolCalls[end-len(jobs)+j], <-done)
+		}
+		jobs = jobs[:0]
+	}
 	for i := start; i < len(calls); i++ {
-		call := calls[i]
-		record := &step.ToolCalls[i]
+		call, record := calls[i], &step.ToolCalls[i]
+		parallel := x.ToolParallelism > 1 && slices.Contains(x.ParallelTools, call.Name)
+		if !parallel || len(jobs) >= x.ToolParallelism {
+			flush(i)
+		}
 		if decision != nil {
 			record.Approval = "rejected"
 			if *decision {
 				record.Approval = "approved"
 			}
 		}
-		value := model.ToolResult{CallID: call.ID}
-		if reason == trace.Completed && ctx.Err() != nil {
-			reason = trace.ContextCanceled
-		}
-		if reason != trace.Completed {
-			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
+		var err error
+		if reason == trace.Completed && ctx.Err() == nil {
+			err = x.prepareTool(ctx, call, record, decision)
 		} else {
-			value.Content, failure = x.execute(ctx, call, record, decision)
-			switch {
-			case record.Status == trace.Pending && failure == ErrApprovalRequired:
-				record.Approval = "pending"
-				if failure = x.pause(ctx, step); failure == nil {
-					return trace.AwaitingApproval, nil
-				}
-				record.Approval = ""
-				reason, record.Status, record.ErrorKind = trace.CheckpointError, trace.Failed, "checkpoint_error"
-				if ctx.Err() != nil {
-					reason, record.Status, record.ErrorKind = trace.ContextCanceled, trace.Canceled, "not_executed"
-				}
-				record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, failure)
-			case record.Status == trace.Canceled:
+			if reason == trace.Completed {
 				reason = trace.ContextCanceled
-			case failure != nil:
-				reason = trace.CheckError
 			}
+			record.Status, record.ErrorKind = trace.Canceled, "not_executed"
 		}
-		if record.Status == trace.Rejected && x.RejectionReason != nil {
+		decision = nil
+		if record.Status == trace.Running {
+			if parallel {
+				done := make(chan toolOutcome, 1)
+				jobs = append(jobs, done)
+				go func() { done <- x.invokeTool(ctx, call, record) }()
+			} else {
+				complete(record, x.invokeTool(ctx, call, record))
+			}
+			continue
+		}
+		flush(i)
+		value := model.ToolResult{CallID: call.ID}
+		switch {
+		case record.Status == trace.Pending && err == ErrApprovalRequired:
+			record.Approval = "pending"
+			if err = x.pause(ctx, step); err == nil {
+				return trace.AwaitingApproval, nil
+			}
+			record.Approval = ""
+			reason, record.Status, record.ErrorKind = trace.CheckpointError, trace.Failed, "checkpoint_error"
+			if ctx.Err() != nil {
+				reason, record.Status, record.ErrorKind = trace.ContextCanceled, trace.Canceled, "not_executed"
+			}
+			record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, err)
+		case record.Status == trace.Canceled:
+			if reason == trace.Completed {
+				reason = trace.ContextCanceled
+			}
+		case err != nil:
+			reason = trace.CheckError
+		case record.Status == trace.Rejected && x.RejectionReason != nil:
 			call.Arguments = slices.Clone(call.Arguments)
 			value.Content = x.RejectionReason(ctx, call, record.Approval == "rejected")
 		}
-		decision = nil // Never authorize the next request with this decision.
+		addFailure(err)
 		x.finishTool(ctx, record, value, reason)
 	}
+	flush(len(calls))
 	if ctx.Err() != nil {
 		if reason == trace.Completed {
 			reason = trace.ContextCanceled
@@ -84,19 +131,19 @@ func (x *Execution) dispatch(ctx context.Context, calls []model.ToolCall, step *
 	return reason, failure
 }
 
-func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *trace.ToolCall, decision *bool) (string, error) {
-	tool, found := x.Tools[call.Name]
+func (x *Execution) prepareTool(ctx context.Context, call model.ToolCall, record *trace.ToolCall, decision *bool) error {
+	_, found := x.Tools[call.Name]
 	if !found {
 		record.Status, record.ErrorKind = trace.Failed, "unknown_tool"
-		return "", nil
+		return nil
 	}
 	if !json.Valid(call.Arguments) {
 		record.Status, record.ErrorKind = trace.Failed, "invalid_arguments"
-		return "", nil
+		return nil
 	}
 	if decision != nil && !*decision {
 		record.Status, record.ErrorKind = trace.Rejected, "rejected"
-		return "", nil
+		return nil
 	}
 	if x.CheckTool != nil && ctx.Err() == nil {
 		snapshot := call
@@ -108,7 +155,7 @@ func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *tr
 		case err == ErrApprovalRequired && x.Save != nil:
 			// Even when approved, a new hard denial or check error wins.
 			if decision == nil {
-				return "", err
+				return err
 			}
 		case err != nil:
 			record.Status, record.ErrorKind = trace.Failed, "check_error"
@@ -117,7 +164,7 @@ func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *tr
 		}
 		if record.Status != trace.Pending {
 			record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, err)
-			return "", err
+			return err
 		}
 	}
 	if ctx.Err() == nil {
@@ -126,11 +173,19 @@ func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *tr
 	}
 	if ctx.Err() != nil {
 		record.Status, record.ErrorKind = trace.Canceled, "not_executed"
-		return "", nil
+		return nil
+	}
+	return nil
+}
+
+func (x *Execution) invokeTool(ctx context.Context, call model.ToolCall, record *trace.ToolCall) toolOutcome {
+	if ctx.Err() != nil {
+		record.Status, record.ErrorKind = trace.Canceled, "not_executed"
+		return toolOutcome{}
 	}
 	record.StartedAt = time.Now()
 	record.ResultSource = "tool"
-	content, err := tool(ctx, slices.Clone(call.Arguments))
+	content, err := x.Tools[call.Name](ctx, slices.Clone(call.Arguments))
 	record.EndedAt = time.Now()
 	switch {
 	case err == nil:
@@ -141,11 +196,7 @@ func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *tr
 	default:
 		record.Status, record.ErrorKind = trace.Failed, "tool_error"
 	}
-	record.ErrorText = x.capture(ctx, record.ID, trace.ErrorText, err)
-	if record.Status == trace.Canceled {
-		return "", err
-	}
-	return content, nil
+	return toolOutcome{content, err}
 }
 
 func (x *Execution) finishTool(ctx context.Context, record *trace.ToolCall, value model.ToolResult, reason trace.StopReason) {

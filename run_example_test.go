@@ -95,3 +95,9 @@ func ExampleAgent_RunWith() {
 	// completed 2 0
 	// 20 true
 }
+
+func ExampleRunOptions_parallelTools() {
+	opts := reins.RunOptions{ToolParallelism: 2, ParallelTools: []string{"read"}}
+	fmt.Println(opts.ToolParallelism, opts.ParallelTools)
+	// Output: 2 [read]
+}

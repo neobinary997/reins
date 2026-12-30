@@ -37,8 +37,10 @@ type Execution struct {
 	OnTextDelta     func(stepID, text string)
 	Capture         func(context.Context, trace.CaptureItem) trace.Content
 
-	Save           func(context.Context) error
-	PauseAfterStep bool
+	Save            func(context.Context) error
+	PauseAfterStep  bool
+	ToolParallelism int
+	ParallelTools   []string
 
 	Trace    trace.Run
 	Messages []model.Message

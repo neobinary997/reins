@@ -254,12 +254,13 @@ func loadRun(ctx context.Context, store CheckpointStore, id string) (*restoredRu
 }
 
 func (a *Agent) resume(ctx context.Context, id string, decision Decision, opts RunOptions, session *Session) (Result, error) {
+	opts.ParallelTools = slices.Clone(opts.ParallelTools)
 	run, err := loadRun(ctx, opts.Checkpoints, id)
 	if err != nil {
 		return Result{}, err
 	}
 	c := run.state
-	if (session != nil) != (c.Turns != nil) || c.Definition != a.definitionID(opts.Revision) ||
+	if opts.ToolParallelism < 0 || (session != nil) != (c.Turns != nil) || c.Definition != a.definitionID(opts.Revision) ||
 		(c.Checked && opts.CheckTool == nil) || len(opts.History) > 0 ||
 		(opts.System != "" && opts.System != c.System) || (opts.MaxSteps != 0 && opts.MaxSteps != c.MaxSteps) ||
 		(opts.Metadata != nil && !maps.Equal(opts.Metadata, c.Trace.Metadata)) {

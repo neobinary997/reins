@@ -11,10 +11,16 @@
 | 返回的回复 | Loop 的处理 |
 | --- | --- |
 | `reins.FinishStop`，没有工具请求 | 将 `Text` 作为最终输出 |
-| `reins.FinishToolCalls`，有一个或多个请求，每个 ID 非空且在本批内唯一 | 保留本轮文本，按请求顺序串行处理工具，按 ID 配对结果 |
+| `reins.FinishToolCalls`，有一个或多个请求，每个 ID 非空且在本批内唯一 | 保留本轮文本，默认按请求顺序串行处理工具，按 ID 配对结果 |
 | 截断、结束原因与请求不匹配、缺少或重复 ID | 整批不执行，无效回复不进入历史。可用 `errors.Is(err, reins.ErrInvalidResponse)` 判断 |
 
 批次通过校验后，Loop 逐项检查工具名是否已注册、参数是否为合法 JSON，再调用可选的 `CheckTool`。工具的 `Execute` 负责解码和业务校验。未注册、JSON 损坏、策略拒绝和普通执行错误分别产生 `unknown_tool`、`invalid_arguments`、`rejected` 和 `tool_error`，其余请求仍可执行。即使返回普通错误，`Execute` 返回的字符串也会交给模型，原始 Go 错误不会。参见[工具失败与整批校验测试](../internal/loop/tool_failure_test.go)。
+
+### 有限并行
+
+设置 `RunOptions{ToolParallelism: 2, ParallelTools: []string{"read"}}` 允许同一批里连续且已列名的调用分组重叠。应用必须确认这些调用彼此独立、实现可并发，包括重复调用同一工具的情况。上限为零或一、名单为空时仍串行，负值无效。选项按执行段提供，恢复时省略会回到串行。
+
+检查和启动通知按请求顺序发出。检查下一项时前面的工具可能仍在运行。达到上限、遇到名单外工具或需要暂停时，先收齐前一组结果。已经启动的工具必须协作退出，SDK 会等待它们返回。完成事件和历史按请求顺序交付，实际完成时间见 Trace。参见[并行与中断测试](../internal/loop/parallel_test.go)。
 
 ### 用结构体声明参数
 

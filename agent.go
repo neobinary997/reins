@@ -97,6 +97,11 @@ const defaultMaxSteps = 20
 type RunOptions struct {
 	// MaxSteps limits model decisions. Zero selects the default of 20.
 	MaxSteps int
+	// ToolParallelism bounds overlapping calls within a batch. Zero or one
+	// keeps serial dispatch. Only consecutive names listed in ParallelTools
+	// can overlap. They must be independent and safe for concurrent use.
+	ToolParallelism int
+	ParallelTools   []string
 	// CheckTool receives an isolated request before execution. False denies
 	// the call. Return ErrApprovalRequired to request human approval.
 	// Other errors stop the run without executing the call.
@@ -148,8 +153,12 @@ func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Res
 }
 
 func (a *Agent) run(ctx context.Context, input string, opts RunOptions, session *Session) (Result, error) {
+	opts.ParallelTools = slices.Clone(opts.ParallelTools)
 	if opts.PauseAfterStep && opts.Checkpoints == nil {
 		return Result{}, errors.New("reins: PauseAfterStep requires a checkpoint store")
+	}
+	if opts.ToolParallelism < 0 {
+		return Result{}, errors.New("reins: ToolParallelism must not be negative")
 	}
 	if opts.MaxSteps < 0 {
 		return Result{}, errors.New("reins: MaxSteps must not be negative")
@@ -176,6 +185,7 @@ func (a *Agent) drive(ctx context.Context, x *loop.Execution, opts RunOptions, s
 	x.CheckTool, x.Observe, x.Capture = opts.CheckTool, opts.Observe, opts.Capture
 	x.PauseAfterStep = opts.PauseAfterStep
 	x.RejectionReason = opts.RejectionReason
+	x.ToolParallelism, x.ParallelTools = opts.ToolParallelism, opts.ParallelTools
 	var pause *Pause
 	if opts.Checkpoints != nil {
 		x.Save = func(ctx context.Context) error {

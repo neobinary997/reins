@@ -1,0 +1,6 @@
+diff --git a/eval/eval.go b/eval/eval.go
+index a44e9f6..b5082d9 100644
+--- a/eval/eval.go
++++ b/eval/eval.go
+@@ -118,0 +119 @@ func Evaluate(ctx context.Context, in Input, checks ...Check) (Report, error) {
++	in.Trace = in.Trace.Clone()

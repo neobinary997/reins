@@ -1,0 +1,9 @@
+{
+  "fix": "d650177ab104810afeeced0d7ba509c66de782df",
+  "package": "eval",
+  "paths": ["eval", "trace"],
+  "referenceFiles": ["eval.go"],
+  "publicTest": "TestIndependentVerdicts",
+  "acceptanceTest": "TestBenchmarkSnapshot",
+  "failure": "snapshot mismatch"
+}

@@ -1,0 +1,247 @@
+package otel_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/neobinary997/reins/integrations/otel"
+	"github.com/neobinary997/reins/trace"
+	collector "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	ot "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestHistory(t *testing.T) {
+	if os.Getenv("REINS_ID_CHILD") == "" {
+		for range 2 {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestHistory$")
+			cmd.Env = append(os.Environ(), "REINS_ID_CHILD=1")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+		}
+		return
+	}
+	data, _ := json.Marshal(sample())
+	var r trace.Run
+	if err := json.Unmarshal(data, &r); err != nil {
+		t.Fatal(err)
+	}
+	e := receive(t, func(req *collector.ExportTraceServiceRequest) {
+		spans := req.ResourceSpans[0].ScopeSpans[0].Spans
+		for i, s := range spans {
+			if i > 0 && !bytes.Equal(s.ParentSpanId, spans[i-1].SpanId) || len(s.SpanId) != 8 || s.StartTimeUnixNano != uint64(r.StartedAt.UnixNano()) || s.EndTimeUnixNano != uint64(r.EndedAt.UnixNano()) {
+				t.Error("broken tree")
+			}
+		}
+	})
+	res, err := e.Export(t.Context(), r)
+	if err != nil || res.TraceID != "8141ea911ed2492029ff1ffa1dec2d2a" || res.RootID != "767d383a500a1d8d" {
+		t.Fatal(res, err)
+	}
+}
+
+func intAttr(s *ot.Span, key string) int64 {
+	for _, a := range s.Attributes {
+		if a.Key == key {
+			return a.Value.GetIntValue()
+		}
+	}
+	return -1
+}
+func TestUsage(t *testing.T) {
+	var zero, one, max int64 = 0, 1, math.MaxInt64
+	for _, tc := range []struct {
+		name           string
+		first, second  *int64
+		want, subtotal int64
+		number         int
+	}{
+		{"zero", &zero, &zero, 0, 0, 2}, {"retry", &one, &one, 2, 2, 2}, {"missing", nil, &one, -1, 1, 2}, {"unknown", nil, nil, -1, 0, 2}, {"overflow", &max, &one, -1, max, 2}, {"legacy", &one, &one, 2, 2, 0}, {"gap", &one, &one, -1, 2, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := sample()
+			st := &r.Steps[0]
+			st.Number = 2 // A missing step affects only the run.
+			a := st.ModelCall.Attempts[0]
+			a.InputTokens = tc.first
+			a.OutputTokens = &one
+			b := a
+			b.ID = "second"
+			b.Number = tc.number
+			b.InputTokens = tc.second
+			a.Status = trace.Failed
+			a.ErrorKind = "timeout"
+			st.ModelCall.Attempts = []trace.Attempt{a, b}
+			before := r.Clone()
+			e := receive(t, func(req *collector.ExportTraceServiceRequest) {
+				s := req.ResourceSpans[0].ScopeSpans[0].Spans
+				if len(s) != 5 || s[2].GetStatus().GetCode() == ot.Status_STATUS_CODE_ERROR || s[3].GetStatus().GetCode() != ot.Status_STATUS_CODE_ERROR {
+					t.Error("retry")
+				}
+				for i, span := range s {
+					want := -int64(1)
+					if i == 2 {
+						want = tc.want
+					}
+					if intAttr(span, "gen_ai.usage.input_tokens") != want {
+						t.Errorf("usage span %d: %v", i, span)
+					}
+				}
+				if intAttr(s[0], "reins.usage.input_subtotal") != tc.subtotal || tc.number != 3 && intAttr(s[2], "gen_ai.usage.output_tokens") != 2 {
+					t.Error("wrong subtotal or output")
+				}
+			})
+			result, err := e.Export(t.Context(), r)
+			if err != nil || !reflect.DeepEqual(before, r) || tc.number == 0 && len(result.Diagnostics) == 0 {
+				t.Fatal(result, err)
+			}
+		})
+	}
+}
+
+func TestRejectBeforeSending(t *testing.T) {
+	e := receive(t, func(*collector.ExportTraceServiceRequest) { t.Error("sent invalid record") })
+	for _, change := range []func(*trace.Run){
+		func(r *trace.Run) { r.ID = "" }, func(r *trace.Run) { r.Version = 2 }, func(r *trace.Run) { r.Status = trace.Paused },
+		func(r *trace.Run) { r.StartedAt = time.Time{} }, func(r *trace.Run) { r.EndedAt = r.StartedAt.Add(-time.Second) },
+		func(r *trace.Run) { r.Steps[0].RunID = "another" }, func(r *trace.Run) { r.Steps[0].ModelCall.ID = "step" },
+		func(r *trace.Run) { r.Steps[0].ModelCall.Attempts[0].ModelCallID = "other" },
+		func(r *trace.Run) { r.Steps[0].EndedAt = r.EndedAt.Add(time.Second) },
+	} {
+		r := sample()
+		change(&r)
+		out, err := e.Export(t.Context(), r)
+		if !errors.Is(err, otel.ErrInput) || out.State != otel.NotAttempted {
+			t.Error(out, err)
+		}
+	}
+}
+
+func TestResponseAndRedaction(t *testing.T) {
+	partial := func(n int64) []byte {
+		p, _ := proto.Marshal(&collector.ExportTraceServiceResponse{PartialSuccess: &collector.ExportTracePartialSuccess{RejectedSpans: n, ErrorMessage: "SECRET_response"}})
+		return p
+	}
+	for _, tc := range []struct {
+		code  int
+		data  []byte
+		state otel.State
+		err   error
+	}{
+		{200, nil, otel.Accepted, nil}, {200, partial(0), otel.Warning, nil}, {200, partial(1), otel.Partial, otel.ErrPartial}, {200, partial(9), otel.Unknown, otel.ErrResponse},
+		{401, nil, otel.Rejected, otel.HTTPError(401)}, {413, nil, otel.Rejected, otel.ErrSize}, {429, nil, otel.Rejected, otel.HTTPError(429)}, {503, nil, otel.Unknown, otel.HTTPError(503)},
+		{200, []byte{0xff}, otel.Unknown, otel.ErrResponse}, {200, make([]byte, 1<<20+1), otel.Unknown, otel.ErrSize}, {0, nil, otel.Unknown, context.DeadlineExceeded},
+	} {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			data, _ := io.ReadAll(r.Body)
+			var req collector.ExportTraceServiceRequest
+			if proto.Unmarshal(data, &req) != nil || strings.Contains(fmt.Sprint(r.Header, &req), "SECRET_") || strings.Contains(req.String(), "langfuse.") {
+				t.Error("leak or malformed payload")
+			}
+			if tc.code == 0 {
+				<-r.Context().Done()
+				return
+			}
+			w.Header().Set("Content-Type", "application/x-protobuf")
+			w.WriteHeader(tc.code)
+			w.Write(tc.data)
+		}))
+		e, err := otel.New(otel.Config{Endpoint: server.URL + "/v1/traces", ServiceName: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := sample()
+		r.Input.Text = "SECRET_input"
+		r.Output.Text = "SECRET_output"
+		r.Metadata = map[string]string{"SECRET_key": "SECRET_metadata"}
+		r.ErrorText.Text = "SECRET_error"
+		r.Artifacts = []trace.Artifact{{Ref: "SECRET_path"}}
+		m := &r.Steps[0].ModelCall
+		m.Model = "SECRET_model"
+		m.Reply.Text = "SECRET_reply"
+		m.Input.Text = "SECRET_source"
+		m.Attempts[0].Provider = "SECRET_provider"
+		r.Steps[0].ToolCalls = []trace.ToolCall{{RequestedAt: r.StartedAt, Name: "SECRET_tool", Arguments: trace.Content{Text: "SECRET_args"}, Result: trace.Content{Text: "SECRET_result"}}}
+		before := r.Clone()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		out, err := e.Export(ctx, r)
+		cancel()
+		server.Close()
+		if calls.Load() != 1 || !errors.Is(err, tc.err) || out.State != tc.state || strings.Contains(fmt.Sprint(out, err), "SECRET_") || !reflect.DeepEqual(r, before) {
+			t.Errorf("%d: %+v %v", tc.code, out, err)
+		}
+	}
+}
+
+func TestCollectorCSV(t *testing.T) {
+	file := os.Getenv("REINS_CSV_RUN")
+	if file == "" {
+		t.Skip("set REINS_CSV_RUN to an example run archive and REINS_OTLP_ENDPOINT to a local collector")
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct{ Input struct{ Trace trace.Run } }
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	r := record.Input.Trace
+	e := receive(t, func(req *collector.ExportTraceServiceRequest) {
+		spans := req.ResourceSpans[0].ScopeSpans[0].Spans
+		index := 0
+		next := func(kind string, parent []byte, rec trace.Record) []byte {
+			s := spans[index]
+			index++
+			if s.Name != "reins."+kind || !bytes.Equal(s.ParentSpanId, parent) || s.StartTimeUnixNano != uint64(rec.StartedAt.UnixNano()) || s.EndTimeUnixNano != uint64(rec.EndedAt.UnixNano()) {
+				t.Error("wrong span", index)
+			}
+			return s.SpanId
+		}
+		root := next("run", nil, r.Record)
+		for _, step := range r.Steps {
+			st := next("step", root, step.Record)
+			model := next("model", st, step.ModelCall.Record)
+			for _, a := range step.ModelCall.Attempts {
+				next("attempt", model, a.Record)
+			}
+			for _, c := range step.ToolCalls {
+				next("tool", st, c.Record)
+			}
+		}
+		if index != 18 || !strings.Contains(spans[3].String(), "timeout") || !strings.Contains(spans[2].String(), "tool_calls") {
+			t.Error("unexpected CSV trace")
+		}
+	})
+	if _, err = e.Export(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	e, err = otel.New(otel.Config{Endpoint: os.Getenv("REINS_OTLP_ENDPOINT"), ServiceName: "csv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	out, err := e.Export(ctx, r)
+	if err != nil || out.State != otel.Accepted || out.Spans != 18 {
+		t.Fatal(out, err)
+	}
+	t.Log(out)
+}

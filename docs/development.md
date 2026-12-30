@@ -43,11 +43,13 @@ GOFLAGS="-overlay=/tmp/overlay.json -tags=custom" go test -count=1 -run '^TestSD
 
 ### 端到端验收
 
-用一对只改变关键条件的用例检验验收标准。以[首版 CSV 场景](design.md#第一阶段验收标准)为例，先确认测试能复现缺陷，再从同一项目快照创建两个独立临时目录，分别应用兼容修复和破坏旧接口的修复。由应用独立运行同一套兼容性测试，按各自的 Run ID 关联报告。两次 Run 都应正常结束，兼容性检查应一过一败。
+新增或修改评测器、验收条件或质量门禁时，用已知正确和错误的产物验证判别能力。以[首版 CSV 场景](design.md#第一阶段验收标准)为例，先复现原始缺陷，再从同一快照分别应用正确修复和破坏兼容性的修复。两次 Run 都应正常结束并通过公开测试，独立兼容性检查应一过一败。核对失败的测试名和目标断言，排除环境故障或其他失败造成的误判。
 
-再拿掉其中一份报告，观察依赖它的检查能否返回证据不足。报告损坏时则应看到检查错误。已有[离线示例](../eval/example_test.go)只验证合成证据的判定，真实项目验收运行 `go test -count=1 -v ./examples/coding`，参见[验收示例](../examples/coding/README.md)。
+再移除一份必要报告，确认依赖它的检查返回证据不足。换成格式损坏的报告，应得到[检查错误](evaluation.md#处理结果与错误)。运行 `go test -count=1 -v ./examples/coding` 验证 [CSV 示例](../examples/coding/README.md)，更多对照见[历史缺陷复验](../benchmarks/coding/README.md#离线复验)。
 
 ## 验证与提交
+
+按要证明的结论选择验证方式。单元测试验证局部逻辑，预设模型验证执行流程，离线重评只验证已有证据下的判定。真实环境和真实模型测试显式启用，前者验证隔离和产物，后者用于衡量指定条件下的[策略效果](experiments.md#实验设计与结果解释)。
 
 分次提交时，在首次提交前用 `git rev-parse HEAD` 记下任务基线。每个小任务按涉及的改动选择验证方式。
 
@@ -60,7 +62,7 @@ GOFLAGS="-overlay=/tmp/overlay.json -tags=custom" go test -count=1 -run '^TestSD
 
 验证通过后，用 `git diff --cached` 检查暂存区，确认只包含同一目的的改动。若验收后又补了测试或合入其他改动，按最终暂存内容核对格式和受影响的验证结果，随即提交。
 
-交付前检查 `git diff --check` 和实际变更范围。分次提交时，将 `base` 设为之前记下的提交 ID，再用 `git diff --check "$base" HEAD` 和 `git diff --stat "$base" HEAD` 核对整次任务。简要说明验证结果和未覆盖项。一次运行正常结束、测试通过、真实模型能力提升分别需要独立证据。
+交付前检查 `git diff --check` 和实际变更范围。分次提交时，将 `base` 设为之前记下的提交 ID，再用 `git diff --check "$base" HEAD` 和 `git diff --stat "$base" HEAD` 核对整次任务。简要说明验证结果和未覆盖项。
 
 ## 复盘与改进
 

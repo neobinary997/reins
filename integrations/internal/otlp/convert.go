@@ -58,19 +58,20 @@ func flag(k string, v bool) *attr {
 	return &attr{Key: k, Value: &common.AnyValue{Value: &common.AnyValue_BoolValue{BoolValue: v}}}
 }
 
-func usage(s *ot.Span, u trace.Usage, model bool) {
+func appendUsage(attrs []*attr, u trace.Usage, modelSpan bool) []*attr {
 	for _, d := range []struct {
 		key      string
 		n        int64
 		complete bool
 	}{{"input", u.InputTokens, u.InputComplete}, {"output", u.OutputTokens, u.OutputComplete}} {
-		s.Attributes = append(s.Attributes, flag("reins.usage."+d.key+"_complete", d.complete))
-		if model && d.complete {
-			s.Attributes = append(s.Attributes, num("gen_ai.usage."+d.key+"_tokens", d.n))
+		attrs = append(attrs, flag("reins.usage."+d.key+"_complete", d.complete))
+		if modelSpan && d.complete {
+			attrs = append(attrs, num("gen_ai.usage."+d.key+"_tokens", d.n))
 		} else {
-			s.Attributes = append(s.Attributes, num("reins.usage."+d.key+"_subtotal", d.n))
+			attrs = append(attrs, num("reins.usage."+d.key+"_subtotal", d.n))
 		}
 	}
+	return attrs
 }
 
 type tree struct {
@@ -228,10 +229,9 @@ func (t *tree) step(root *ot.Span, r trace.Run, st trace.Step, i int) {
 	if sum.ModelCalls > 0 {
 		attrs := t.label("gen_ai.request.model", m.Model)
 		attrs = append(attrs, t.enum("reins.finish_reason", m.FinishReason, "stop", "tool_calls", "length", "content_filter", "function_call", "error")...)
+		attrs = appendUsage(attrs, sum.Usage, !m.StartedAt.IsZero() && !m.EndedAt.IsZero())
 		model := t.add(step, "model", path, m.Record, time.Time{}, attrs...)
-		if model != nil {
-			usage(model, sum.Usage, true)
-		} else {
+		if model == nil {
 			model = step
 		}
 		seen := map[int]bool{}
@@ -267,7 +267,7 @@ func convert(cfg Config, r trace.Run) (*collector.ExportTraceServiceRequest, Res
 	t.validate(r.Record, trace.Record{}, "")
 	sum := r.Summary()
 	root := t.add(nil, "run", "", r.Record, time.Time{}, String("reins.stop_reason", string(r.StopReason)), num("reins.steps", int64(sum.Steps)), num("reins.model_calls", int64(sum.ModelCalls)), num("reins.attempts", int64(sum.Attempts)), num("reins.tools_started", int64(sum.ToolsStarted)), num("reins.tool_calls", int64(sum.ToolCalls)))
-	usage(root, sum.Usage, false)
+	root.Attributes = appendUsage(root.Attributes, sum.Usage, false)
 	seen := map[int]bool{}
 	for i, st := range r.Steps {
 		if st.Number != 0 && seen[st.Number] {

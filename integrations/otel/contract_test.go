@@ -331,3 +331,40 @@ func TestLegacyReplyUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestUntimedModelUsage(t *testing.T) {
+	for _, event := range []bool{true, false} {
+		r := sample()
+		m := &r.Steps[0].ModelCall
+		m.EndedAt = time.Time{}
+		n := int64(0)
+		if !event {
+			m.StartedAt = time.Time{}
+			n = 7
+		}
+		m.Attempts[0].InputTokens = &n
+		e := receive(t, func(req *collector.ExportTraceServiceRequest) {
+			spans := req.ResourceSpans[0].ScopeSpans[0].Spans
+			step := spans[1]
+			attrs, prefix := step.Attributes, "reins.untimed.model.1."
+			if event {
+				if len(step.Events) != 1 || step.Events[0].Name != "reins.model" {
+					t.Error("missing model event")
+					return
+				}
+				attrs, prefix = step.Events[0].Attributes, ""
+			}
+			input := lifecycleAttr(attrs, prefix+"reins.usage.input_subtotal")
+			outputComplete := lifecycleAttr(attrs, prefix+"reins.usage.output_complete")
+			if input == nil || input.GetIntValue() != n || !lifecycleAttr(attrs, prefix+"reins.usage.input_complete").GetBoolValue() || outputComplete == nil || outputComplete.GetBoolValue() {
+				t.Errorf("lost model usage: %v", attrs)
+			}
+			if len(spans) != 3 || strings.Contains(req.String(), "gen_ai.usage.") {
+				t.Error("invented timed model or billable usage")
+			}
+		})
+		if _, err := e.Export(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

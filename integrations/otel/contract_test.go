@@ -289,3 +289,45 @@ func TestUntimedFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLegacyReplyUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		stop     trace.StopReason
+		output   trace.ContentState
+		complete bool
+	}{
+		{"completed", trace.Completed, "", false},
+		{"canceled after reply", trace.ContextCanceled, trace.NotCaptured, false},
+		{"canceled before reply", trace.ContextCanceled, trace.NotProduced, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := sample()
+			r.StopReason, r.Output.State = tc.stop, tc.output
+			if tc.stop == trace.ContextCanceled {
+				r.Status = trace.Canceled
+			}
+			st := &r.Steps[0]
+			st.Status, st.ModelCall.Status = "", ""
+			a := &st.ModelCall.Attempts[0]
+			n := int64(2)
+			a.InputTokens, a.OutputTokens = &n, &n
+			a.Status, a.ErrorKind = trace.Failed, "timeout"
+			e := receive(t, func(req *collector.ExportTraceServiceRequest) {
+				model := req.ResourceSpans[0].ScopeSpans[0].Spans[2]
+				for _, d := range []string{"input", "output"} {
+					key := "reins.usage." + d
+					complete := lifecycleAttr(model.Attributes, key+"_complete")
+					standard := intAttr(model, "gen_ai.usage."+d+"_tokens")
+					subtotal := intAttr(model, key+"_subtotal")
+					if complete == nil || complete.GetBoolValue() != tc.complete || tc.complete && standard != 2 || !tc.complete && (standard != -1 || subtotal != 2) {
+						t.Errorf("%s complete=%v standard=%d subtotal=%d", d, complete, standard, subtotal)
+					}
+				}
+			})
+			if _, err := e.Export(t.Context(), r); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

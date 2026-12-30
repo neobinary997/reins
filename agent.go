@@ -95,6 +95,9 @@ const defaultMaxSteps = 20
 
 // RunOptions configures one invocation without changing the agent.
 type RunOptions struct {
+	// Steering supplies additional user messages between tool batches and
+	// model decisions. Pending messages stay with the caller across pauses.
+	Steering *Steering
 	// MaxSteps limits model decisions. Zero selects the default of 20.
 	MaxSteps int
 	// ToolParallelism bounds overlapping calls within a batch. Zero or one
@@ -187,6 +190,9 @@ func (a *Agent) drive(ctx context.Context, x *loop.Execution, opts RunOptions, s
 	x.Model, x.Definitions, x.Tools = a.model, a.definitions, a.tools
 	x.CheckTool, x.Observe, x.Capture = opts.CheckTool, opts.Observe, opts.Capture
 	x.PauseAfterStep = opts.PauseAfterStep
+	if opts.Steering != nil {
+		x.TakeSteering = opts.Steering.take
+	}
 	if opts.OnToolProgress != nil {
 		installProgress(x, opts)
 	}

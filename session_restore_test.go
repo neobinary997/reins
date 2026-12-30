@@ -128,7 +128,7 @@ func TestRestoreSessionInvalidHistory(t *testing.T) {
 		"duplicate run ID": {turn, turn},
 		"empty turn":       {{RunID: "one"}},
 		"missing user":     {{RunID: "one", Messages: []reins.Message{call, result}}},
-		"merged turns":     {{RunID: "one", Messages: []reins.Message{user, call, result, user}}},
+		"merged turns":     {{RunID: "one", Messages: []reins.Message{user, call, result, {Role: reins.RoleAssistant, Text: "done"}, user}}},
 		"missing result":   {{RunID: "one", Messages: []reins.Message{user, call}}},
 		"duplicate result": {{RunID: "one", Messages: []reins.Message{user, call, result, result}}},
 		"wrong call ID":    {{RunID: "one", Messages: []reins.Message{user, call, {Role: reins.RoleTool, Result: &reins.ToolResult{CallID: "b"}}}}},

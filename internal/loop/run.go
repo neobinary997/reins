@@ -41,6 +41,7 @@ type Execution struct {
 	PauseAfterStep  bool
 	ToolParallelism int
 	ParallelTools   []string
+	TakeSteering    func(context.Context) []model.Message
 	ToolContext     func(context.Context, string, model.ToolCall) (context.Context, func())
 
 	Trace    trace.Run

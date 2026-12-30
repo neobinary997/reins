@@ -147,6 +147,12 @@ fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
 
 自管持久化时，损坏的工具参数会让直接序列化 `result.Messages` 或 `session.History()` 失败，合法 JSON 中的空白也可能被重写。[历史编解码示例](../history_codec_example_test.go)将每批消息的参数按字节保存，恢复后再交给 `RunWith`。存储 Session 时另存各 Turn 的 Run ID。该示例使用独立的应用格式，包含原始正文和参数，Base64 不提供脱敏或加密。
 
+## 运行中插话
+
+每个 Run 独占一个 `var q reins.Steering`，给 `RunWith` 和后续每次 `Resume` 传 `RunOptions{Steering: &q}`。用 `withdraw := q.Submit("只补测试")` 排队，`withdraw()` 返回是否成功撤回，`q.Pending()` 列出未交付消息。不要把同一队列交给其他 Run。暂停期间可以继续提交，尚未交付的内容由应用保存，检查点只包含已经进入历史的消息。
+
+每批工具结果配对后，在下一次调用 `Generate` 时按提交顺序领取一次，作为用户消息加入本轮。交付以调用模型为准，模型出错仍保存这些消息。因此合法中断轮次也可能以工具结果后的用户消息结尾。若没有下一次决策，消息留在队列，包括与运行结束同时到达的插话。插话不增加预算，也不能阻止同批已获准的操作。需要立刻停止时取消运行或调整后续权限检查。参见[插话与撤回测试](../steering_test.go)。
+
 ## 模型输入的采集边界
 
 每一步，Loop 将运行前的历史和本次运行新增的消息按顺序合并，连同 `System` 和已注册的工具定义交给 `Model.Generate`。当前没有按 Step 自定义上下文构建逻辑的选项。直接调用时可以在运行前选择传入的 `History`，保留完整的工具请求与结果配对。

@@ -55,7 +55,8 @@ func (a *Agent) RestoreSession(turns []Turn) (*Session, error) {
 			return nil, fmt.Errorf("turn %d: %w", i, err)
 		}
 		for j, m := range turn.Messages {
-			if (j != 0 && m.Role == RoleUser) || (m.Role == RoleAssistant && len(m.Calls) == 0 && j != len(turn.Messages)-1) {
+			// Additional user messages can follow a completed tool batch.
+			if (j == 1 && m.Role == RoleUser) || (m.Role == RoleAssistant && len(m.Calls) == 0 && j != len(turn.Messages)-1) {
 				return nil, fmt.Errorf("%w: unexpected turn boundary at turn %d message %d", ErrInvalidHistory, i, j)
 			}
 		}

@@ -36,6 +36,13 @@ func (x *Execution) generate(ctx context.Context, req model.Request, step *trace
 			}
 		}
 	}
+	// Claim queued input only at dispatch, after the last cancelable hook.
+	if step.Number > 1 && x.TakeSteering != nil {
+		extra := x.TakeSteering(ctx)
+		x.Messages = append(x.Messages, extra...)
+		req.Messages = append(req.Messages, extra...)
+		snapshot.Messages = append(snapshot.Messages, extra...)
+	}
 	call.StartedAt = time.Now()
 	reply, err := x.Model.Generate(ctx, snapshot)
 	emit = nil // A retained request must not publish into a later step.

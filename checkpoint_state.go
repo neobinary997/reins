@@ -155,6 +155,13 @@ func (c *checkpoint) validate(id string, messages []Message) (Pause, error) {
 	pause := Pause{ID: id, RunID: r.ID, StepID: r.Steps[last].ID}
 	pos := 1
 	for i, step := range r.Steps {
+		// Steering may insert user messages between complete batches.
+		for i > 0 && pos < len(messages) && messages[pos].Role == RoleUser {
+			if len(messages[pos].Calls) != 0 || messages[pos].Result != nil {
+				return Pause{}, ErrInvalidCheckpoint
+			}
+			pos++
+		}
 		waiting := i == last && r.StopReason == trace.AwaitingApproval
 		if step.Number != i+1 || step.RunID != r.ID || step.ID != fmt.Sprintf("%s/%d", r.ID, i+1) ||
 			step.ModelCall.StepID != step.ID || step.ModelCall.Status != trace.Succeeded ||

@@ -16,6 +16,12 @@
 
 批次通过校验后，Loop 逐项检查工具名是否已注册、参数是否为合法 JSON，再调用可选的 `CheckTool`。工具的 `Execute` 负责解码和业务校验。未注册、JSON 损坏、策略拒绝和普通执行错误分别产生 `unknown_tool`、`invalid_arguments`、`rejected` 和 `tool_error`，其余请求仍可执行。即使返回普通错误，`Execute` 返回的字符串也会交给模型，原始 Go 错误不会。参见[工具失败与整批校验测试](../internal/loop/tool_failure_test.go)。
 
+### 用结构体声明参数
+
+[两个可运行示例](../typed_tool_test.go)展示了 `reins.NewTool(name, description, func(context.Context, T) (string, error) {...})`。它生成 Schema 并返回普通 `Tool` 和构造错误。T 为扁平结构体，所有字段必须导出，类型限内置 `string`、`bool`、`int`、`float64`。用 `description` 标签说明字段，`json` 标签指定名称，缺省用 Go 字段名。默认必填，`omitempty` 表示可省略，省略时取零值。嵌入、同名、忽略字段和其他标签选项会导致构造失败。
+
+解码严格区分大小写，拒绝未知或重复键、缺少必填项、null、错误类型及数值溢出。合法 JSON 在工具内部解码失败时返回空内容和错误，Loop 记为 `tool_error`，业务函数不会执行。取值范围等业务条件由函数检查。更复杂的参数仍可直接定义 `Tool`。
+
 ## OpenAI 适配器
 
 将 [`openai.New`](../providers/openai/openai.go) 返回的 `reins.Model` 传给 `reins.New(model, tools...)`。适配器使用标准库，支持 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 的文本和函数工具调用，默认一次返回，可按次开启[流式输出](#流式输出)。应用显式传入配置，适配器不会自行读取环境变量。

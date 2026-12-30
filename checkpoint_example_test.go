@@ -62,3 +62,32 @@ func ExampleAgent_Resume() {
 	// awaiting_approval publish {"draft":42}
 	// true published
 }
+
+func ExampleSession_Resume_cancel() {
+	dir, err := os.MkdirTemp("", "reins-cancel-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	ctx := context.Background()
+	agent, err := reins.New(reins.Model{Name: "script", Generate: func(context.Context, reins.Request) (reins.Reply, error) {
+		return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{{ID: "1", Name: "reserve", Arguments: json.RawMessage("{}")}}}, nil
+	}}, reins.Tool{Definition: reins.ToolDefinition{Name: "reserve"}, Execute: func(context.Context, json.RawMessage) (string, error) {
+		panic("unexpected reservation")
+	}})
+	if err != nil {
+		panic(err)
+	}
+	opts := reins.RunOptions{Checkpoints: reins.FileCheckpoints{Dir: dir}, CheckTool: func(context.Context, reins.ToolCall) (bool, error) { return false, reins.ErrApprovalRequired }}
+	session := agent.NewSession()
+	wait, err := session.RunWith(ctx, "Reserve", opts)
+	if err != nil {
+		panic(err)
+	}
+	done, err := session.Resume(ctx, wait.Pause.ID, reins.Cancel, opts)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(done.Trace.Status, done.Messages[2].Result.ErrorKind, len(session.History()))
+	// Output: canceled not_executed 1
+}

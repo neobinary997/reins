@@ -266,7 +266,7 @@ func (a *Agent) resume(ctx context.Context, id string, decision Decision, opts R
 		return Result{}, fmt.Errorf("%w: incompatible agent or run options", ErrInvalidCheckpoint)
 	}
 	call := run.pause.Call
-	if (call == nil && decision != Continue) || (call != nil && (a.tools[call.Name] == nil || (decision != Approve && decision != Reject))) {
+	if (call == nil && decision != Continue && decision != Cancel) || (call != nil && (a.tools[call.Name] == nil || (decision != Approve && decision != Reject && decision != Cancel))) {
 		return Result{}, fmt.Errorf("%w: incompatible decision", ErrInvalidCheckpoint)
 	}
 	if err := ctx.Err(); err != nil {

@@ -46,6 +46,9 @@ const (
 	Approve  Decision = "approve"
 	Reject   Decision = "reject"
 	Continue Decision = "continue"
+	// Cancel ends either kind of pause without dispatching more work. A
+	// successful cancellation returns a canceled trace and a nil error.
+	Cancel Decision = "cancel"
 )
 
 // InspectCheckpoint reads a pending decision without claiming it. Applications

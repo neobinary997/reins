@@ -55,6 +55,27 @@ func (x *Execution) Run(ctx context.Context, input string) error {
 	return x.advance(ctx, nil, false)
 }
 
+// CancelPaused terminates a claimed checkpoint without a new model decision
+// or a tool policy callback. Completed steps have already emitted their end.
+func (x *Execution) CancelPaused(ctx context.Context) error {
+	step := &x.Trace.Steps[len(x.Trace.Steps)-1]
+	x.Trace.Status = trace.Running
+	x.emit(ctx, trace.RunResumed, step.ID, x.Trace.Record, "", "")
+	if x.Trace.StopReason == trace.AwaitingApproval {
+		x.Trace.StopReason = ""
+		for i := range step.ToolCalls {
+			record := &step.ToolCalls[i]
+			if record.Status == trace.Pending {
+				record.Status, record.ErrorKind, record.Approval = trace.Canceled, "not_executed", ""
+				x.finishTool(ctx, record, model.ToolResult{CallID: record.CallID}, trace.ContextCanceled)
+			}
+		}
+		finishRecord(&step.Record, trace.ContextCanceled)
+		x.emit(ctx, trace.StepFinished, step.ID, step.Record, "", "")
+	}
+	return x.finish(ctx, trace.ContextCanceled, nil)
+}
+
 // Resume continues a validated and exclusively claimed run. A pending batch
 // must still be paired if cancellation wins immediately after the claim.
 func (x *Execution) Resume(ctx context.Context, approve bool) error {

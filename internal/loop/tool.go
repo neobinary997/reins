@@ -69,19 +69,7 @@ func (x *Execution) dispatch(ctx context.Context, calls []model.ToolCall, step *
 			}
 		}
 		decision = nil // Never authorize the next request with this decision.
-		value.ErrorKind = record.ErrorKind
-		value.Source = record.ResultSource
-		if record.Status == trace.Canceled {
-			value.InterruptedBy = reason
-		}
-		if record.EndedAt.IsZero() {
-			record.EndedAt = time.Now()
-		}
-		if record.ResultSource == "tool" {
-			record.Result = x.capture(ctx, record.ID, trace.ToolOutput, value.Content)
-		}
-		x.Messages = append(x.Messages, model.Message{Role: model.RoleTool, Result: &value})
-		x.emit(ctx, trace.ToolFinished, step.ID, record.Record, call.Name, call.ID)
+		x.finishTool(ctx, record, value, reason)
 	}
 	if ctx.Err() != nil {
 		if reason == trace.Completed {
@@ -154,4 +142,20 @@ func (x *Execution) execute(ctx context.Context, call model.ToolCall, record *tr
 		return "", err
 	}
 	return content, nil
+}
+
+func (x *Execution) finishTool(ctx context.Context, record *trace.ToolCall, value model.ToolResult, reason trace.StopReason) {
+	value.ErrorKind = record.ErrorKind
+	value.Source = record.ResultSource
+	if record.Status == trace.Canceled {
+		value.InterruptedBy = reason
+	}
+	if record.EndedAt.IsZero() {
+		record.EndedAt = time.Now()
+	}
+	if record.ResultSource == "tool" {
+		record.Result = x.capture(ctx, record.ID, trace.ToolOutput, value.Content)
+	}
+	x.Messages = append(x.Messages, model.Message{Role: model.RoleTool, Result: &value})
+	x.emit(ctx, trace.ToolFinished, record.StepID, record.Record, record.Name, record.CallID)
 }

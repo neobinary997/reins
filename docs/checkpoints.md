@@ -74,6 +74,9 @@ result, err := restarted.Resume(ctx, id, reins.Approve, opts)
 | `trace.AwaitingApproval` | `Call != nil` | `reins.Approve` | 用已保存的参数重新调用 `CheckTool`。直接放行或再次要求人工审批时才执行。当前策略明确拒绝或报错时仍拦截 |
 | `trace.AwaitingApproval` | `Call != nil` | `reins.Reject` | 不调用该工具，补上 `rejected` 结果。按顺序检查余下工具，模型可在下一步处理拒绝 |
 | `trace.StepPaused` | `Call == nil` | `reins.Continue` | 直接进入下一个 Step |
+| 两种暂停 | 任意 | `reins.Cancel` | 结束整个 Run，保留已确认的结果，未启动调用各补一个 `not_executed` |
+
+要结束暂停的运行，给 `Resume` 传入仍有效的上下文和 `reins.Cancel`，沿用原检查点的配置和领取规则。领取前上下文已取消会返回上下文错误，暂停点可重试。成功领取并终止时返回空错误，Trace 为 `canceled / context_canceled`，与运行期间取消共用终态。待审项不记人工拒绝，不再调用策略、模型或工具。事件依次为 `RunResumed`、尚未结束的各项 `ToolFinished`、未完成步骤的 `StepFinished`、`RunFinished`。托管会话提交后可以追问。取消无法撤销已发生的外部写入。
 
 决定只作用于这一个检查点。每次恢复都要重新检查 `err` 与 `result.Pause`。同一批后面的请求可能再次暂停并返回新 ID。审批策略可能被调用多次，应保持无副作用。人工拒绝不会禁止模型提出新请求，新请求仍会经过策略。
 

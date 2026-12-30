@@ -186,7 +186,9 @@ func (a *Agent) drive(ctx context.Context, x *loop.Execution, opts RunOptions, s
 		}
 	}
 	var err error
-	if x.Trace.Status == trace.Paused {
+	if decision == Cancel {
+		err = x.CancelPaused(ctx)
+	} else if x.Trace.Status == trace.Paused {
 		err = x.Resume(ctx, decision == Approve)
 	} else {
 		err = x.Run(ctx, input)

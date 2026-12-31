@@ -47,7 +47,9 @@ check_sdk() (
     git diff --exit-code "$commit" -- . ':(exclude)benchmarks/coding' ':(exclude)cmd/codingbench' ':(exclude)examples/coding'
     # Select the control by SDK capability, including pre-M1 candidate commits.
     if ! grep -Eq '^[[:space:]]+MaxTokens[[:space:]]+int64' agent.go; then
-        export GOFLAGS=-tags=reins_v03
+        export GOFLAGS=-tags=reins_v03,reins_pre_window
+    elif [[ ! -f window/policy.go ]]; then
+        export GOFLAGS=-tags=reins_pre_window
     fi
     binary="$work/codingbench-$label"
     go build -buildvcs=true -o "$binary" ./cmd/codingbench

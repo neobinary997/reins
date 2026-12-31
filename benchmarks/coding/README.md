@@ -15,6 +15,8 @@ REINS_TEST_HISTORY=1 go test -count=1 -v -run '^Test(Historical)?LongLog$' ./ben
 REINS_TEST_DOCKER=1 go test -count=1 -v -run '^TestDockerLongLog$' ./benchmarks/coding
 ```
 
+[窗口对照](window_test.go)用同一预设修复分别保留完整请求、仅保留日志首尾、按行保留首尾和中间错误。默认跑最小夹具。运行 `REINS_TEST_HISTORY=1 go test -count=1 -v -run '^TestLongLogWindow$' ./benchmarks/coding` 可同时复验固定历史，换成 `REINS_TEST_DOCKER=1` 使用容器。测试核对每次实际交给模型的请求和最终验收。首次读到日志时保留全文，此后只对 `incident.log` 使用软窗口。丢失诊断的对照组在编辑前停止，不能用它的较低字节总数说明效率提升。
+
 用下面的归档命令时，将配置分别换成 [long-log-reference.json](configs/long-log-reference.json) 和 [long-log-regression.json](configs/long-log-regression.json)。预期仅有一个配对，`acceptance_tests=pass->fail`。预设模型的行为只验证工具、上下文和验收流程。
 
 ## 运行和归档实验

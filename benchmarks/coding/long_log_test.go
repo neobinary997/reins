@@ -95,6 +95,12 @@ func TestHistoricalLongLog(t *testing.T) {
 	if os.Getenv("REINS_TEST_HISTORY") != "1" {
 		t.Skip("requires the pinned Git history")
 	}
+	useHostLongLogTests(t)
+	checkLongLogRepairs(t)
+}
+
+func useHostLongLogTests(t *testing.T) {
+	t.Helper()
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOPROXY", "off")
 	t.Setenv("GOTOOLCHAIN", "local")
@@ -107,7 +113,6 @@ if [ -f eval/snapshot_test.go ]; then
     exec go test -json -count=1 -timeout=2m -run '^TestBenchmarkSnapshot$' ./eval
 fi
 exec go test -json -count=1 -timeout=2m ./eval`)
-	checkLongLogRepairs(t)
 }
 
 func TestDockerLongLog(t *testing.T) {

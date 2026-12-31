@@ -23,7 +23,14 @@ for pkg in "${packages[@]}"; do
     cp "$pkg"/*.go "$work/harness/$pkg/"
 done
 cp -R benchmarks/coding/{configs,testdata} "$work/harness/benchmarks/coding/"
+controls=benchmarks/coding/baselines/v04-long-log
+mkdir -p "$work/harness/$controls"
+cp "$controls"/{reference,regression}.json "$work/harness/$controls/"
 cp -R examples/coding/testdata "$work/harness/examples/coding/"
+
+tests=(LongLog HistoricalLongLog RunBudgetApprovalBaseline FinishDecisions ToolDiagnosticsPublicPass RevisionBaseline
+       LongLogControls RequestMetrics RequestMetricsArchive PairedEfficiency CodingBatchBudget BudgetCLIStopsBeforeNextRequest)
+pattern=$(IFS='|'; echo "^Test(${tests[*]})$")
 
 check_sdk() (
     label=$1
@@ -47,9 +54,9 @@ check_sdk() (
     fi
     echo "$label sdk=$revision harness=$(git hash-object "$work/$label.trees")"
     REINS_TEST_HISTORY=1 go test -count=1 -v \
-        -run '^Test(LongLog|HistoricalLongLog|RunBudgetApprovalBaseline|FinishDecisions|ToolDiagnosticsPublicPass|RevisionBaseline)$' \
+        -run "$pattern" \
         ./benchmarks/coding ./examples/coding | tee "$work/$label.log"
-    for name in LongLog HistoricalLongLog RunBudgetApprovalBaseline FinishDecisions ToolDiagnosticsPublicPass RevisionBaseline; do
+    for name in "${tests[@]}"; do
         grep -q "^--- PASS: Test$name " "$work/$label.log" || exit 1
     done
 )

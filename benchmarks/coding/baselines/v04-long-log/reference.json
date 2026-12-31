@@ -1,0 +1,97 @@
+{
+  "wallNS": 15529591833,
+  "version": 1,
+  "config": {
+    "suite": "long-log-v1",
+    "scripted": "reference",
+    "repeats": 1,
+    "parallelism": 1,
+    "maxSteps": 20,
+    "timeout": "5m"
+  },
+  "batch": {
+    "ID": "scripted-reference-62c0aa88b93a665331d5356fb0fdbe07",
+    "Variant": "scripted-reference",
+    "SuiteRevision": "reins-long-log-v1/steps=20/timeout=5m0s",
+    "Repeats": 1,
+    "Cases": [
+      {
+        "ID": "eval-snapshot-long-log",
+        "Required": [
+          "completed",
+          "public_tests",
+          "acceptance_tests"
+        ]
+      }
+    ],
+    "Samples": [
+      {
+        "Round": 1,
+        "CaseID": "eval-snapshot-long-log",
+        "Status": "completed",
+        "RunID": "48a63db7330bab4f0dd57e4b28768656",
+        "StopReason": "completed",
+        "Stages": null,
+        "Report": {
+          "RunID": "48a63db7330bab4f0dd57e4b28768656",
+          "CaseID": "eval-snapshot-long-log",
+          "Summary": {
+            "Steps": 5,
+            "ModelCalls": 5,
+            "Attempts": 0,
+            "ToolCalls": 4,
+            "ToolsStarted": 4,
+            "Duration": 5241039458,
+            "Usage": {
+              "InputTokens": 0,
+              "OutputTokens": 0,
+              "InputComplete": false,
+              "OutputComplete": false
+            }
+          },
+          "Results": [
+            {
+              "Name": "completed",
+              "Status": "pass",
+              "Reason": "agent completed"
+            },
+            {
+              "Name": "public_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            },
+            {
+              "Name": "acceptance_tests",
+              "Status": "pass",
+              "Reason": "tests passed"
+            }
+          ],
+          "Errors": null
+        }
+      }
+    ]
+  },
+  "diagnostics": {
+    "48a63db7330bab4f0dd57e4b28768656": {
+      "round": 1,
+      "caseID": "eval-snapshot-long-log",
+      "requests": {
+        "calls": 5,
+        "beforeBytes": 135726,
+        "afterBytes": 135726,
+        "changedRequests": 0
+      },
+      "workspaceVersion": 1,
+      "firstPublicPassStep": 4,
+      "stepsAfterPublicPass": 1,
+      "repeatedTests": 0,
+      "readBytes": 26515,
+      "repeatedReadBytes": 0,
+      "reads": {
+        "calls": 2,
+        "rereads": 0,
+        "exactRereads": 0
+      }
+    }
+  }
+}

@@ -31,6 +31,9 @@ func codingChecks(spec task) []eval.Check {
 	pkg := "github.com/neobinary997/reins/" + spec.Package
 	return []eval.Check{
 		{Name: "completed", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
+			if in.Trace.StopReason == "token_limit" || in.Trace.StopReason == trace.ContextCanceled && in.Trace.Metadata["codingbench.stop"] == "token_limit" {
+				return eval.Verdict{Status: eval.Fail, Reason: "run token limit reached"}, nil
+			}
 			switch in.Trace.StopReason {
 			case trace.Completed:
 				return eval.Verdict{Status: eval.Pass, Reason: "agent completed"}, nil

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/neobinary997/reins/batch"
@@ -25,6 +26,7 @@ type experimentConfig struct {
 	ReadStrategy string `json:"readStrategy,omitempty"`
 	Repeats      int    `json:"repeats"`
 	Parallelism  int    `json:"parallelism"`
+	MaxRunTokens int64  `json:"maxRunTokens,omitempty"`
 	MaxSteps     int    `json:"maxSteps"`
 	Timeout      string `json:"timeout"`
 }
@@ -34,7 +36,7 @@ func (c *experimentConfig) UnmarshalJSON(data []byte) error {
 	var cfg experimentConfig
 	fields := map[string]any{
 		"suite": &cfg.Suite, "scripted": &cfg.Scripted, "model": &cfg.Model, "repeats": &cfg.Repeats, "parallelism": &cfg.Parallelism,
-		"maxSteps": &cfg.MaxSteps, "timeout": &cfg.Timeout, "prompt": &cfg.Prompt, "readStrategy": &cfg.ReadStrategy,
+		"maxRunTokens": &cfg.MaxRunTokens, "maxSteps": &cfg.MaxSteps, "timeout": &cfg.Timeout, "prompt": &cfg.Prompt, "readStrategy": &cfg.ReadStrategy,
 	}
 	if arguments(data, fields) != nil {
 		return errors.New("invalid configuration fields")
@@ -45,6 +47,10 @@ func (c *experimentConfig) UnmarshalJSON(data []byte) error {
 	if fields["suite"] == nil && cfg.Suite == "" {
 		return errors.New("expected a non-empty suite")
 	}
+	if fields["maxRunTokens"] == nil && (cfg.MaxRunTokens <= 0 || cfg.Model == "") {
+		return errors.New("maxRunTokens requires a positive limit and a model")
+	}
+	delete(fields, "maxRunTokens")
 	delete(fields, "suite")
 	delete(fields, "prompt")
 	delete(fields, "readStrategy")
@@ -92,6 +98,9 @@ func (c experimentConfig) options() (batch.Options, error) {
 	timeout, err := time.ParseDuration(c.Timeout)
 	if err != nil || timeout <= 0 {
 		return batch.Options{}, errors.New("timeout must be a positive duration such as 5m")
+	}
+	if c.MaxRunTokens > 0 {
+		variant += runBudgetVariant
 	}
 	return batch.Options{Variant: variant, Repeats: c.Repeats, Parallelism: c.Parallelism, Timeout: timeout}, nil
 }
@@ -195,8 +204,17 @@ func (a *experimentArchive) load(path string) (batch.Result, error) {
 		}
 		limit = a.Budget.MaxTokens
 	}
+	// Both builds can compare saved reports from either control.
+	if a.Config.MaxRunTokens > 0 {
+		base := strings.TrimSuffix(opts.Variant, runBudgetVariant)
+		if a.Budget == nil || !strings.HasPrefix(a.Batch.ID, a.Batch.Variant+"-") ||
+			(a.Batch.Variant != base+"-app-limit" && a.Batch.Variant != base+"-sdk-limit") {
+			return batch.Result{}, errors.New("invalid run budget variant or missing batch budget")
+		}
+		opts.Variant = a.Batch.Variant
+	}
 	if a.Batch.Variant != opts.Variant || a.Batch.Repeats != opts.Repeats ||
-		a.Batch.SuiteRevision != codingRevision(a.Config.Suite, a.Config.MaxSteps, opts.Timeout, limit) {
+		a.Batch.SuiteRevision != codingRevision(a.Config.Suite, a.Config.MaxSteps, opts.Timeout, limit, a.Config.MaxRunTokens) {
 		return batch.Result{}, errors.New("archive configuration does not match batch")
 	}
 	if a.Config.Suite == longLogSuite && (len(a.Batch.Cases) != 1 || a.Batch.Cases[0].ID != longLogCase) {
@@ -230,6 +248,13 @@ func (a *experimentArchive) load(path string) (batch.Result, error) {
 		in := a.Inputs[s.RunID]
 		if in == nil || in.Trace.ID != s.RunID || in.Case.ID != s.CaseID || in.Trace.StopReason != s.StopReason {
 			return batch.Result{}, fmt.Errorf("unmatched input for run %q", s.RunID)
+		}
+		expected := a.Config.MaxRunTokens
+		if strings.HasSuffix(result.Variant, "-app-limit") {
+			expected = 0
+		}
+		if !matchesRunLimit(in.Trace, expected) {
+			return batch.Result{}, errors.New("trace token limit differs from configuration")
 		}
 		if err := in.Validate(); err != nil {
 			return batch.Result{}, err

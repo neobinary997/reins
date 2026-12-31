@@ -29,7 +29,7 @@ cp "$controls"/{reference,regression}.json "$work/harness/$controls/"
 cp -R examples/coding/testdata "$work/harness/examples/coding/"
 
 tests=(LongLog HistoricalLongLog RunBudgetApprovalBaseline FinishDecisions ToolDiagnosticsPublicPass RevisionBaseline
-       LongLogControls RequestMetrics RequestMetricsArchive PairedEfficiency CodingBatchBudget BudgetCLIStopsBeforeNextRequest)
+       LongLogControls RequestMetrics RequestMetricsArchive PairedEfficiency CodingBatchBudget BudgetCLIStopsBeforeNextRequest RunTokenThreshold)
 pattern=$(IFS='|'; echo "^Test(${tests[*]})$")
 
 check_sdk() (
@@ -45,6 +45,10 @@ check_sdk() (
     git add -f -- "${packages[@]}"
     git ls-tree "$(git write-tree)" -- "${packages[@]}" >"$work/$label.trees"
     git diff --exit-code "$commit" -- . ':(exclude)benchmarks/coding' ':(exclude)cmd/codingbench' ':(exclude)examples/coding'
+    # Select the control by SDK capability, including pre-M1 candidate commits.
+    if ! grep -Eq '^[[:space:]]+MaxTokens[[:space:]]+int64' agent.go; then
+        export GOFLAGS=-tags=reins_v03
+    fi
     binary="$work/codingbench-$label"
     go build -buildvcs=true -o "$binary" ./cmd/codingbench
     revision=$(go version -m "$binary" | awk -F= '/vcs.revision=/ {print $2}')

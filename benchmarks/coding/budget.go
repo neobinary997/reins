@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"path/filepath"
+	"strings"
 
 	"github.com/neobinary997/reins"
 	"github.com/neobinary997/reins/batch"
@@ -14,6 +15,7 @@ import (
 )
 
 var (
+	errRunLimit        = errors.New("per-run token limit")
 	errBudgetExhausted = errors.New("budget_exhausted")
 	errUsageUnknown    = errors.New("usage_unknown")
 )
@@ -150,13 +152,13 @@ func (b *tokenBudget) plan(repo, model string, suite batch.Suite, opts batch.Opt
 // The pinned baseline predates token budgets. Use it only to estimate the
 // cost of repeating the same workload, never as a paired comparison.
 func historicalUsage(repo, model string, suite batch.Suite, opts batch.Options, steps int) (int64, bool) {
-	if !modelCode.MatchString(model) {
+	if !modelCode.MatchString(model) || strings.Contains(suite.Revision, "/run-tokens=") {
 		return 0, false
 	}
 	var a experimentArchive
 	r, err := a.load(filepath.Join(repo, "benchmarks", "coding", "baselines", model+".json"))
 	if err != nil || a.Budget != nil || a.Config.Parallelism != max(1, opts.Parallelism) ||
-		r.Variant != opts.Variant || r.SuiteRevision != codingRevision(a.Config.Suite, steps, opts.Timeout, 0) ||
+		r.Variant != opts.Variant || r.SuiteRevision != codingRevision(a.Config.Suite, steps, opts.Timeout, 0, 0) ||
 		r.Repeats != max(1, opts.Repeats) || len(r.Cases) != len(suite.Cases) {
 		return 0, false
 	}

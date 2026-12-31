@@ -24,6 +24,7 @@ type codingRunner struct {
 	newModel        func(caseID string) reins.Model
 	system          string
 	finishHints     bool
+	maxRunTokens    int64
 	maxSteps        int
 	diagnostics     map[string]sampleDiagnostics
 	liveModel       string
@@ -32,13 +33,16 @@ type codingRunner struct {
 
 // Bump v1 when the fixed tasks, tools, sandbox or checks change. The
 // model and system prompt belong to the caller's variant, not the suite.
-func codingRevision(suite string, steps int, timeout time.Duration, maxTokens int64) string {
+func codingRevision(suite string, steps int, timeout time.Duration, maxTokens, maxRunTokens int64) string {
 	if suite == "" {
 		suite = "history-v1"
 	}
 	revision := fmt.Sprintf("reins-%s/steps=%d/timeout=%s", suite, steps, timeout)
 	if maxTokens > 0 {
 		revision += fmt.Sprintf("/max-tokens=%d", maxTokens)
+	}
+	if maxRunTokens > 0 {
+		revision += fmt.Sprintf("/run-tokens=%d", maxRunTokens)
 	}
 	return revision
 }
@@ -69,7 +73,7 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 		}
 		limit = r.budget.MaxTokens
 	}
-	suite := batch.Suite{Revision: codingRevision(r.suite, r.maxSteps, opts.Timeout, limit)}
+	suite := batch.Suite{Revision: codingRevision(r.suite, r.maxSteps, opts.Timeout, limit, r.maxRunTokens)}
 	specs := make(map[string]task, len(tasks))
 	for _, spec := range tasks {
 		specs[spec.ID] = spec
@@ -150,12 +154,8 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 func (r codingRunner) runAgent(ctx context.Context, model reins.Model, w *workspace, spec task) (trace.Run, error) {
 	runCtx, abort := context.WithCancelCause(ctx)
 	defer abort(nil)
-	agent, err := reins.New(model, w.tools(spec.PublicTest, abort)...)
-	if err != nil {
-		return trace.Run{}, err
-	}
 	var toolsRequested bool
-	result, err := agent.RunWith(runCtx, spec.Prompt, reins.RunOptions{
+	opts := reins.RunOptions{
 		System: r.system, MaxSteps: r.maxSteps, PrepareMessages: r.prepareMessages,
 		Observe: func(_ context.Context, event reins.Event) {
 			switch event.Kind {
@@ -174,7 +174,19 @@ func (r codingRunner) runAgent(ctx context.Context, model reins.Model, w *worksp
 				}
 			}
 		},
-	})
+	}
+	model = configureRunLimit(model, &opts, r.maxRunTokens, abort)
+	agent, err := reins.New(model, w.tools(spec.PublicTest, abort)...)
+	if err != nil {
+		return trace.Run{}, err
+	}
+	result, err := agent.RunWith(runCtx, spec.Prompt, opts)
+	if context.Cause(runCtx) == errRunLimit && result.Trace.StopReason == trace.ContextCanceled {
+		// Preserve the legacy SDK stop reason and label the application
+		// cause separately. Final files still require independent checks.
+		result.Trace.Metadata = map[string]string{"codingbench.stop": "token_limit"}
+		return result.Trace, nil
+	}
 	// A sandbox abort must not cancel other samples or lose its cause.
 	if cause := context.Cause(runCtx); cause != nil && !errors.Is(err, cause) {
 		err = errors.Join(err, cause)

@@ -57,6 +57,18 @@ go build -o "$out/codingbench" ./cmd/codingbench
 - 触发阈值的回复仍然有效。该步工具执行完后，若还需要决策，运行以 `context_canceled` 停止，结论为未知。已正常回答或耗尽步数时仍复测最终文件，步数耗尽仍判失败。剩余样本保留为 `not_started`。中断时先保存部分归档再返回非零，最后一题正常完成且刚好用完预算时返回成功。
 - 归档的 `budget` 保存阈值、两个方向的累计小计和完整性。`diagnostics` 记录预警步骤和预算事件。用 `summary` 查看，`-json` 仍只输出 SDK 统计。预算进入套件版本，比较时必须一致。
 
+### 单次运行预算
+
+可在 `model` 配置中显式加入正整数 `maxRunTokens`。省略时保留原行为。整批阈值仍需用 `-max-tokens` 指定。单题阈值与整批阈值分别依据已发生的尝试计量。单题先达限且仍需决策时，保留这一步的工具结果，`completed` 判失败，继续独立复测最终文件，下一题使用新的单题额度。已正常答完的任务照常验收。若整批阈值也触发或用量不可信，沿用[整批中断规则](#整批用量预算)。
+
+单次阈值写入 `SuiteRevision` 的 `/run-tokens=` 部分，不同阈值拒绝比较。当前 SDK 的 `Variant` 以 `-sdk-limit` 结尾。[双版本脚本](../../scripts/check-v04-baseline.sh)编译旧版 SDK 时使用 `reins_v03` 构建标签和[应用侧计量](run_tokens_v03.go)，对应 `-app-limit`。旧版 Trace 保留 `context_canceled`，在元数据 `codingbench.stop` 标注应用停止原因。两侧仅对相同预算和验收规则下的任务结果做比较。默认归档可跨版本只读比较，带私有输入的归档请用匹配 SDK 读取。
+
+```sh
+go test -count=1 -run '^TestRunToken(Threshold|Configuration)$' ./benchmarks/coding
+```
+
+上面的测试只访问本机 HTTP 接收端。两题串行，每次请求消耗 5，整批限额 30。单题限额设为 5 和 10 时，分别收到 2 次和 4 次请求，整批已用 10 和 20。两次实验中公开与独立检查均通过，两题都因未获得最终答复判失败。
+
 ### 首次真实模型基线
 
 2026-12-30 在百炼北京工作空间用 `deepseek-v4.1-flash-1017` 实跑一轮，使用 [`coding-v1` 系统提示](live.go)和上面的串行配置。每题都从缺陷父版本开始，Docker 镜像为 `golang:1.25-alpine`。三题均有结论，**通过 2/3，公开测试和独立验收各通过 3/3**。这是固定任务的一次观测，不能估计多次运行的稳定性。
@@ -83,7 +95,7 @@ go run ./cmd/codingbench summary "$base"
 
 ### 实验配置
 
-复制[参考修复](configs/reference.json)、[不完整修复](configs/regression.json)或[真实模型](configs/deepseek.json)的 JSON 文件即可调整实验。`scripted` 和 `model` 必须二选一，`suite`、`prompt` 和 `readStrategy` 可选，其余四个字段均必填。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。
+复制[参考修复](configs/reference.json)、[不完整修复](configs/regression.json)或[真实模型](configs/deepseek.json)的 JSON 文件即可调整实验。`scripted` 和 `model` 必须二选一，`suite`、`prompt`、`readStrategy` 和 `maxRunTokens` 可选，其余四个字段均必填。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。
 
 | 字段 | 示例 | 含义 |
 | --- | --- | --- |
@@ -93,6 +105,7 @@ go run ./cmd/codingbench summary "$base"
 | `readStrategy` | `"search-v1"` | 仅用于 `model`。省略时沿用原读取建议，启用时在 `Variant` 后追加 `-search-v1` |
 | `repeats` | `1` | 整套任务的总轮数 |
 | `parallelism` | `2` | 同一轮最多并发的样本数 |
+| `maxRunTokens` | `100` | 可选，仅用于 `model`。单次运行的输入加输出 Token 阈值，示例仅用于本地测试 |
 | `maxSteps` | `20` | 单次 Agent 运行的步数上限 |
 | `timeout` | `"5m"` | 每样本从准备到评测的时限，使用 Go 时长格式 |
 
@@ -111,7 +124,7 @@ go run ./cmd/codingbench summary "$base"
 ### 离线读取和比较
 
 - `summary` 和 `compare` 仅需可执行文件和归档，无需项目目录、Git、Docker 或模型。三个子命令都可加 `-json` 输出 [`batch.Summary` 或 `batch.Comparison`](../../docs/batch.md#跨轮统计比较)，例如 `"$out/codingbench" compare -json "$out/base.json" "$out/candidate.json"`。选项放在位置参数前。
-- `summary` 区分计划数、可判定数、通过、失败和未知。`compare` 检查批次 ID、Run ID、轮数、套件版本和用例计划，拒绝比较不同的模型、并发度、步数、时限或整批预算。配对通过率只计两边都可判定的样本，零配对时 JSON 比率为 `null`。
+- `summary` 区分计划数、可判定数、通过、失败和未知。`compare` 检查批次 ID、Run ID、轮数、套件版本和用例计划，拒绝比较不同的模型、并发度、步数、时限、单次或整批预算。配对通过率只计两边都可判定的样本，零配对时 JSON 比率为 `null`。
 - 文本 `compare` 按轮次和题目列出双方状态、Run ID、检查变化。未启动时保留空 Run ID。共同通过才比较调用量，每个指标单独配对。输入和输出 Token 分别要求该方向两侧完整。`repeat_calls` 为同版本同范围重读次数加重复测试次数，两侧均须有完整计数。
 - 每个 `metric` 行给出配对数、两侧总量、候选减基线的差值和相对基线的降幅。零配对时总量、差值和降幅均为 `unknown`。基线为零时只省去降幅。覆盖数和整批墙钟时间单列。用 `summary` 查含失败与中断的整批实际消耗，避免将少跑任务误判为节省。
 - `run` 在任务失败时仍返回成功。发生中断、样本异常、未知结论或检查出错时，尽量先保存有效的部分批次，再以非零状态退出。查看 `status`、`error_stage` 和各项检查定位原因。配置、归档或比较无效时命令也返回非零。离线查看和比较允许存在回归或未知结论。

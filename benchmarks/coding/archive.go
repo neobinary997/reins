@@ -129,6 +129,10 @@ func (d sampleDiagnostics) matches(s batch.SampleResult) bool {
 		d.RepeatedReadBytes < 0 || d.ReadBytes < d.RepeatedReadBytes {
 		return false
 	}
+	// Each counted test and successful read consumes a distinct tool call.
+	if s.Report != nil && d.RepeatedTests > s.Report.Summary.ToolsStarted {
+		return false
+	}
 	if m := d.Requests; m != nil && s.Report != nil && m.Calls != s.Report.Summary.ModelCalls {
 		return false
 	}
@@ -136,7 +140,7 @@ func (d sampleDiagnostics) matches(s batch.SampleResult) bool {
 		if c.Calls < 0 || c.ExactRereads < 0 || c.ExactRereads > c.Rereads ||
 			c.Rereads > max(0, c.Calls-1) || (c.Calls == 0 && d.ReadBytes != 0) ||
 			(c.Rereads > 0) != (d.RepeatedReadBytes > 0) ||
-			(s.Report != nil && c.Calls > s.Report.Summary.ToolsStarted) {
+			(s.Report != nil && c.Calls > s.Report.Summary.ToolsStarted-d.RepeatedTests) {
 			return false
 		}
 	}

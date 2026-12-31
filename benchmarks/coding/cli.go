@@ -115,11 +115,14 @@ func runCLI(ctx context.Context, repo string, args []string, out, stderr io.Writ
 		if err != nil {
 			return fmt.Errorf("candidate: %w", err)
 		}
+		if left.Config.Parallelism != right.Config.Parallelism || left.Config.Model != right.Config.Model {
+			return fmt.Errorf("%w: model or parallelism differs", eval.ErrInvalidInput)
+		}
 		diff, err := batch.Compare(base, candidate)
 		if err != nil {
 			return err
 		}
-		return printComparison(out, diff, *asJSON, left.Diagnostics, right.Diagnostics)
+		return printComparison(out, diff, *asJSON, left, right)
 	}
 }
 
@@ -250,12 +253,16 @@ func (a experimentArchive) printSummary(out io.Writer, result batch.Result, asJS
 	return err
 }
 
-func printComparison(out io.Writer, diff batch.Comparison, asJSON bool, left, right map[string]sampleDiagnostics) error {
+func printComparison(out io.Writer, diff batch.Comparison, asJSON bool, left, right experimentArchive) error {
 	if asJSON {
 		return json.NewEncoder(out).Encode(diff)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "baseline=%s candidate=%s\n", diff.BaselineID, diff.CandidateID)
+	fmt.Fprintf(&b, "wall_ns=%s->%s covered=%d->%d passed=%d->%d\n", left.wallTime(), right.wallTime(),
+		diff.Baseline.Covered, diff.Candidate.Covered, diff.Baseline.Passed, diff.Candidate.Passed)
+	ls, rs := indexSamples(left), indexSamples(right)
+	var input, output, repeats pairedTotals
 	for i, round := range diff.Rounds {
 		for _, c := range round.Cases {
 			fmt.Fprintf(&b, "round=%d case=%s change=%s", i+1, c.CaseID, c.Change)
@@ -267,16 +274,35 @@ func printComparison(out io.Writer, diff batch.Comparison, asJSON bool, left, ri
 			if c.Change == eval.BothPassed {
 				base, candidate := c.Baseline.Summary, c.Candidate.Summary
 				fmt.Fprintf(&b, " model_calls=%d->%d attempts=%d->%d", base.ModelCalls, candidate.ModelCalls, base.Attempts, candidate.Attempts)
-				if x, y := base.Usage, candidate.Usage; x.InputComplete && y.InputComplete && x.OutputComplete && y.OutputComplete {
-					fmt.Fprintf(&b, " input_tokens=%d->%d output_tokens=%d->%d", x.InputTokens, y.InputTokens, x.OutputTokens, y.OutputTokens)
+				x, y := base.Usage, candidate.Usage
+				if x.InputComplete && y.InputComplete {
+					fmt.Fprintf(&b, " input_tokens=%d->%d", x.InputTokens, y.InputTokens)
+					input.add(x.InputTokens, y.InputTokens)
 				}
-				if x, y := left[c.Baseline.RunID].Reads, right[c.Candidate.RunID].Reads; x != nil && y != nil {
+				if x.OutputComplete && y.OutputComplete {
+					fmt.Fprintf(&b, " output_tokens=%d->%d", x.OutputTokens, y.OutputTokens)
+					output.add(x.OutputTokens, y.OutputTokens)
+				}
+				a, z := left.Diagnostics[c.Baseline.RunID], right.Diagnostics[c.Candidate.RunID]
+				if x, y := a.Reads, z.Reads; x != nil && y != nil {
 					fmt.Fprintf(&b, " read_calls=%d->%d rereads=%d->%d exact_rereads=%d->%d", x.Calls, y.Calls, x.Rereads, y.Rereads, x.ExactRereads, y.ExactRereads)
+					l, r := x.ExactRereads+a.RepeatedTests, y.ExactRereads+z.RepeatedTests
+					fmt.Fprintf(&b, " repeated_tests=%d->%d repeat_calls=%d->%d", a.RepeatedTests, z.RepeatedTests, l, r)
+					repeats.add(int64(l), int64(r))
+				} else {
+					b.WriteString(" repeat_calls=unknown")
 				}
+				fmt.Fprintf(&b, " tools=%d->%d", base.ToolsStarted, candidate.ToolsStarted)
 			}
+			key := position{i + 1, c.CaseID}
+			l, r := ls[key], rs[key]
+			fmt.Fprintf(&b, " status=%s->%s runs=%s->%s", l.Status, r.Status, l.RunID, r.RunID)
 			b.WriteByte('\n')
 		}
 	}
+	input.print(&b, "input_tokens")
+	output.print(&b, "output_tokens")
+	repeats.print(&b, "repeat_calls")
 	t := diff.Totals
 	fmt.Fprintf(&b, "planned=%d pairs=%d improved=%d regressed=%d both_passed=%d both_failed=%d inconclusive=%d\n", t.Planned, diff.Rates.Pairs, t.Improved, t.Regressed, t.BothPassed, t.BothFailed, t.Inconclusive)
 	_, err := io.WriteString(out, b.String())

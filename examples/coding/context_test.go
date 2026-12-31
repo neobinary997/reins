@@ -141,6 +141,12 @@ client-409,"Lo, Ari"`
 // Seed both follow-ups with actual tool results from the isolated project.
 // The measured run can read the current files but cannot undo the rewrite.
 func lookupRun(ctx context.Context, p project, m reins.Model, task eval.Case, prepareMessages func(context.Context, reins.Request) ([]reins.Message, error), extra ...reins.Tool) (trace.Run, error) {
+	return lookupConfigured(ctx, p, m, task, func(opts *reins.RunOptions) {
+		opts.PrepareMessages = prepareMessages
+	}, extra...)
+}
+
+func lookupConfigured(ctx context.Context, p project, m reins.Model, task eval.Case, configure func(*reins.RunOptions), extra ...reins.Tool) (trace.Run, error) {
 	tools := make(map[string]reins.Tool)
 	for _, tool := range p.tools(nil) {
 		tools[tool.Definition.Name] = tool
@@ -179,15 +185,17 @@ func lookupRun(ctx context.Context, p project, m reins.Model, task eval.Case, pr
 		return trace.Run{}, err
 	}
 	history = append(history, reins.Message{Role: reins.RoleAssistant, Text: done})
-	result, err := agent.RunWith(ctx, task.Input, reins.RunOptions{
-		History: history, MaxSteps: 3, PrepareMessages: prepareMessages,
+	opts := reins.RunOptions{
+		History: history, MaxSteps: 3,
 		Capture: func(_ context.Context, item reins.CaptureItem) trace.Content {
 			if item.Kind == reins.FinalOutput {
 				return trace.Content{State: trace.Complete, Text: item.Text}
 			}
 			return trace.Content{}
 		},
-	})
+	}
+	configure(&opts)
+	result, err := agent.RunWith(ctx, task.Input, opts)
 	return result.Trace, err
 }
 

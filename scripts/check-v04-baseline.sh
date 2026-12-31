@@ -3,17 +3,34 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd -P)
-if (( $# > 1 )); then
-    echo "Usage: bash scripts/check-v04-baseline.sh [candidate-commit]" >&2
+out=
+groups=(A B C D E)
+usage() {
+    echo "Usage: bash scripts/check-v04-baseline.sh [--matrix new-directory [--reverse]] [candidate-commit]" >&2
     exit 2
+}
+if [[ ${1:-} == --matrix ]]; then
+    (( $# >= 2 )) || usage
+    out=$2
+    shift 2
+    if [[ ${1:-} == --reverse ]]; then
+        groups=(E D C B A)
+        shift
+    fi
+    [[ -n $out ]] || usage
 fi
+(( $# <= 1 )) || usage
 baseline=304c842e5f148d641cffeb72dd891ff8b461dbad
 candidate=$(git rev-parse --verify --end-of-options "${1:-HEAD}^{commit}")
+if [[ -n $out ]]; then
+    mkdir -m 700 -- "$out"
+    out=$(cd "$out" && pwd -P)
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 export GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOFLAGS=
-unset DASHSCOPE_API_KEY DASHSCOPE_BASE_URL REINS_TEST_DOCKER REINS_TEST_CONTEXT_LIVE
+unset DASHSCOPE_API_KEY DASHSCOPE_BASE_URL REINS_TEST_DOCKER REINS_TEST_CONTEXT_LIVE REINS_MATRIX_DIR REINS_MATRIX_GROUP
 
 # Snapshot just the benchmark sources and fixtures once, including new
 # working-tree files. Never copy private run archives or SDK edits.
@@ -22,6 +39,8 @@ for pkg in "${packages[@]}"; do
     mkdir -p "$work/harness/$pkg"
     cp "$pkg"/*.go "$work/harness/$pkg/"
 done
+mkdir -p "$work/harness/benchmarks/coding/matrix"
+cp benchmarks/coding/matrix/*.go "$work/harness/benchmarks/coding/matrix/"
 cp -R benchmarks/coding/{configs,testdata} "$work/harness/benchmarks/coding/"
 controls=benchmarks/coding/baselines/v04-long-log
 mkdir -p "$work/harness/$controls"
@@ -59,6 +78,7 @@ check_sdk() (
     if (( ${#tags[@]} )); then
         export GOFLAGS="-tags=$(IFS=,; echo "${tags[*]}")"
     fi
+    echo "${GOFLAGS:-}" >"$work/$label.flags"
     binary="$work/codingbench-$label"
     go build -buildvcs=true -o "$binary" ./cmd/codingbench
     revision=$(go version -m "$binary" | awk -F= '/vcs.revision=/ {print $2}')
@@ -79,3 +99,32 @@ go version
 check_sdk baseline "$baseline"
 check_sdk candidate "$candidate"
 cmp "$work/baseline.trees" "$work/candidate.trees"
+
+if [[ -z $out ]]; then
+    exit 0
+fi
+image=golang:1.25-alpine
+image_id=$(docker image inspect --format '{{.Id}}' "$image")
+{
+    go version
+    echo "groups=${groups[*]}"
+    echo "baseline=$baseline"
+    echo "candidate=$candidate"
+    echo "harness=$(git hash-object "$work/baseline.trees")"
+    echo "$image=$image_id"
+} | tee "$out/environment.txt"
+
+# Pilot every group on the isolated follow-up before using Docker.
+for pkg in examples/coding benchmarks/coding; do
+    for group in "${groups[@]}"; do
+        label=candidate
+        if [[ $group == A ]]; then label=baseline; fi
+        (
+            cd "$work/$label"
+            export GOFLAGS="$(cat "$work/$label.flags")"
+            REINS_MATRIX_DIR="$out" REINS_MATRIX_GROUP="$group" go test -timeout=35m -count=1 -v -run '^TestV04Matrix$' "./$pkg"
+        ) | tee "$work/matrix.log"
+        grep -q '^--- PASS: TestV04Matrix ' "$work/matrix.log"
+        [[ $(docker image inspect --format '{{.Id}}' "$image") == "$image_id" ]]
+    done
+done

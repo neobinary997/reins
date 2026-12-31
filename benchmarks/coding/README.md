@@ -19,6 +19,21 @@ REINS_TEST_DOCKER=1 go test -count=1 -v -run '^TestDockerLongLog$' ./benchmarks/
 
 用下面的归档命令时，将配置分别换成 [long-log-reference.json](configs/long-log-reference.json) 和 [long-log-regression.json](configs/long-log-regression.json)。预期仅有一个配对，`acceptance_tests=pass->fail`。预设模型的行为只验证工具、上下文和验收流程。
 
+## v0.4.0 离线对照
+
+在仓库根目录执行。先确认本机有 [M0 清单](baselines/v04-long-log/README.md)中的 Git 历史和 Docker 镜像，并允许本机回环端口。脚本只使用本地源码和已有镜像。只在信任当前工作区和两个 SDK 提交时运行。
+
+```sh
+out=$(mktemp -d)
+bash scripts/check-v04-baseline.sh --matrix "$out/round-1" 30dadb2
+```
+
+[脚本](../../scripts/check-v04-baseline.sh)用同一份工作区基准分别构建 v0.3.0 和指定候选提交，默认候选为 HEAD。先校验两个基准指纹和 13 项共同检查，包括等额预算边界和不完整修复反例。然后按 [A 至 E](../../docs/v0.4.0-plan.md#m42-同条件对照) 逐组运行 [CSV 追问](../../examples/coding/matrix_test.go)，全部通过再运行 [Docker 修复题](matrix_test.go)。省略 `--matrix` 和输出目录时只做共同检查。下一轮换用新目录，在目录参数后加 `--reverse` 可按 E 至 A 运行。
+
+两种模型分开比较。预设模型沿用 M0 的无计量配置。[本机模拟服务](matrix/http.go)按实际收到的 Chat Completions 请求决策，每次成功响应固定上报 8 个输入和 2 个输出 Token。每次 Run 上限 100，整批不限。仅在 `batch-paused-run` 上模拟模型在通过后继续测试，最多共测四次，收到第 3 次后的提示就回答。该决策用于验证提示送达及工具调用变化，无法衡量真实模型收益。
+
+每次使用新目录，已存在的路径会被拒绝。`environment.txt` 保存 SDK 提交、基准指纹、Go 版本和镜像 ID。每个 JSON 文件保存一个 `batch.Archive`、批次墙钟纳秒数和按 Run ID 关联的诊断，省略原始输入、工具正文及私有验收证据。失败时保留已写出的批次。只在全部通过后汇总，禁止混入其他轮次的文件。
+
 ## 运行和归档实验
 
 在仓库根目录执行。需要本地 Git 历史、Docker 和已有的 `golang:1.25-alpine` 镜像。两份配置都用预设模型，无需密钥。每次运行创建新的批次 ID，输出文件必须是新路径。

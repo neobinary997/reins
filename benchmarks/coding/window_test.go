@@ -58,15 +58,7 @@ func checkLongLogWindow(t *testing.T, repo string) {
 	}
 	spec := tasks[0]
 	log := incidentLog()
-	excerpt := window.Excerpt(1, func(line string) bool { return strings.Contains(line, "ERROR") })
-	policy := window.Policy{Limit: 16 << 10, Reserve: 1024, Tools: map[string]window.Reducer{
-		"read_file": func(ctx context.Context, r window.Result) (string, error) {
-			if string(r.Call.Arguments) != `{"path":"incident.log"}` {
-				return "", nil
-			}
-			return excerpt(ctx, r)
-		},
-	}}
+	policy := incidentWindow()
 	lost := func(_ context.Context, req reins.Request) ([]reins.Message, error) {
 		if len(req.Messages) == 5 {
 			req.Messages[2].Result.Content = log[:1024] + "[omitted]" + log[len(log)-1024:]
@@ -169,4 +161,16 @@ func checkLongLogWindow(t *testing.T, repo string) {
 			t.Fatalf("window=%+v full=%+v", m, full)
 		}
 	}
+}
+
+func incidentWindow() window.Policy {
+	excerpt := window.Excerpt(1, func(line string) bool { return strings.Contains(line, "ERROR") })
+	return window.Policy{Limit: 16 << 10, Reserve: 1024, Tools: map[string]window.Reducer{
+		"read_file": func(ctx context.Context, r window.Result) (string, error) {
+			if string(r.Call.Arguments) != `{"path":"incident.log"}` {
+				return "", nil
+			}
+			return excerpt(ctx, r)
+		},
+	}}
 }

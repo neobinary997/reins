@@ -17,6 +17,7 @@ import (
 // Choose either a known repair or an independent model factory. Only the
 // trusted scripted model needs access to the historical repair.
 type codingRunner struct {
+	configure       func(*reins.RunOptions, *sampleProgress)
 	prepareMessages func(context.Context, reins.Request) ([]reins.Message, error)
 	repo            string
 	suite           string
@@ -174,6 +175,9 @@ func (r codingRunner) runAgent(ctx context.Context, model reins.Model, w *worksp
 				}
 			}
 		},
+	}
+	if r.configure != nil {
+		r.configure(&opts, &w.progress)
 	}
 	model = configureRunLimit(model, &opts, r.maxRunTokens, abort)
 	agent, err := reins.New(model, w.tools(spec.PublicTest, abort)...)

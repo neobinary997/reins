@@ -42,6 +42,7 @@ type Execution struct {
 	ToolParallelism int
 	ParallelTools   []string
 	PrepareMessages func(context.Context, model.Request) ([]model.Message, error)
+	DecisionHint    func(context.Context, model.DecisionInput) string
 	TakeSteering    func(context.Context) ([]model.Message, error)
 	ToolContext     func(context.Context, string, model.ToolCall) (context.Context, func())
 
@@ -187,15 +188,29 @@ func (x *Execution) prepareRequest(ctx context.Context) (model.Request, error) {
 		messages = append(x.History, x.Messages...)
 	}
 	req := model.Request{Messages: messages, Tools: x.Definitions, System: x.System}
-	if x.PrepareMessages == nil {
-		return req, nil
+	if x.PrepareMessages != nil {
+		prepared, err := x.PrepareMessages(ctx, CloneRequest(req))
+		if err != nil {
+			return model.Request{}, err
+		}
+		req.Messages = CloneMessages(prepared)
+		if err := ValidateHistory(req.Messages); err != nil {
+			return model.Request{}, err
+		}
 	}
-	prepared, err := x.PrepareMessages(ctx, CloneRequest(req))
-	if err != nil {
-		return model.Request{}, err
+	if x.DecisionHint != nil && len(x.Trace.Steps) > 0 && ctx.Err() == nil {
+		hint := x.DecisionHint(ctx, model.DecisionInput{
+			RunID: x.Trace.ID, Messages: CloneMessages(x.Messages),
+			RemainingSteps: x.MaxSteps - len(x.Trace.Steps),
+		})
+		if hint != "" {
+			if req.System != "" {
+				req.System += "\n\n"
+			}
+			req.System += hint
+		}
 	}
-	req.Messages = CloneMessages(prepared)
-	return req, ValidateHistory(req.Messages)
+	return req, nil
 }
 
 func (x *Execution) decide(ctx context.Context, step *trace.Step, req model.Request) (trace.StopReason, error) {

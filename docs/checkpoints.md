@@ -103,7 +103,7 @@ result, err := restarted.Resume(ctx, id, reins.Reject, opts)
 ### 恢复条件
 
 - 由同一 SDK 版本保存和恢复检查点。升级时如何处理仍在等待审批的运行，见[检查点兼容性](execution.md#检查点)。
-- 使用同一份存储。模型名称、工具注册顺序、名称、描述、参数定义原始字节和 `Revision` 必须相同。SDK 无法比较函数实现、服务地址和外部资源版本。应用可用 `Revision` 明确绑定工具实现、租户环境和策略版本。
+- 使用同一份存储。模型名称、工具注册顺序、名称、描述、参数定义原始字节、`DecisionHint` 的启用状态和 `Revision` 必须相同。关闭提示时沿用旧的定义指纹，启用后旧版无法领取该检查点。SDK 无法比较函数实现、服务地址和外部资源版本。应用可用 `Revision` 明确绑定工具实现、租户环境和策略版本。
 - 重新提供回调和新的上下文。原运行设置过 `CheckTool` 或 `PrepareMessages` 时，恢复必须再次提供对应函数。原有 `System`、`MaxSteps`、`MaxTokens` 和 `Metadata` 自动恢复，显式指定时必须一致。`History` 留空。流式输出只交付后续新片段。
 - 直接运行用 `Agent.Resume`。托管会话用原 `Session.Resume`，或在新进程创建空 Session 后调用 `Session.Resume`。会话的既有轮次和 Run ID 会恢复。暂停期间旧轮次可读，同一会话发起新请求返回 `reins.ErrSessionPaused`。跨进程交接后只使用接手的会话，旧进程内的 Session 不会自动同步。参见[会话续接测试](../session_checkpoint_test.go)。
 - 校验或领取前失败时不启动模型、工具或生命周期事件。内容损坏、错误决定、配置不符等可用 `errors.Is(err, reins.ErrInvalidCheckpoint)` 判断。缺失或已被领取的 ID 返回 `reins.ErrCheckpointUnavailable`。取消发生在领取前，可用新上下文再试。领取后取消按[中断规则](design.md#历史追加与中断)结束，未启动请求补上未执行结果。

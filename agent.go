@@ -99,6 +99,10 @@ type RunOptions struct {
 	// each decision. Return paired messages. Pending steering is appended
 	// after preparation. The complete conversation remains in history.
 	PrepareMessages func(context.Context, Request) ([]Message, error)
+	// DecisionHint optionally adds a trusted system instruction for one
+	// decision after successful message preparation. New steering takes
+	// precedence and suppresses the hint. Restore the callback on resume.
+	DecisionHint func(context.Context, DecisionInput) string
 	// Steering supplies additional user messages between tool batches and
 	// model decisions. Pending messages stay with the caller across pauses.
 	Steering *Steering
@@ -207,6 +211,7 @@ func (a *Agent) drive(ctx context.Context, x *loop.Execution, opts RunOptions, s
 	x.CheckTool, x.Observe, x.Capture = opts.CheckTool, opts.Observe, opts.Capture
 	x.PauseAfterStep = opts.PauseAfterStep
 	x.PrepareMessages = opts.PrepareMessages
+	x.DecisionHint = opts.DecisionHint
 	if opts.Steering != nil {
 		x.TakeSteering = opts.Steering.take
 	}

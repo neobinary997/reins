@@ -74,7 +74,7 @@ func digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (a *Agent) definitionID(revision string) string {
+func (a *Agent) definitionID(revision string, hints bool) string {
 	// A byte-level comparison distinguishes an omitted schema from JSON null.
 	type definition struct{ Name, Description, Schema []byte }
 	var tools []definition
@@ -84,7 +84,9 @@ func (a *Agent) definitionID(revision string) string {
 	data, _ := json.Marshal(struct {
 		Model, Revision []byte
 		Tools           []definition
-	}{[]byte(a.model.Name), []byte(revision), tools})
+		// Keep the old identity for applications that do not request hints.
+		DecisionHint bool `json:",omitempty"`
+	}{[]byte(a.model.Name), []byte(revision), tools, hints})
 	return digest(data)
 }
 
@@ -118,7 +120,7 @@ func (a *Agent) save(ctx context.Context, x *loop.Execution, opts RunOptions, se
 		}
 	}
 	state := checkpoint{
-		Version: 1, Definition: a.definitionID(opts.Revision), Checked: x.CheckTool != nil, Prepared: x.PrepareMessages != nil,
+		Version: 1, Definition: a.definitionID(opts.Revision, opts.DecisionHint != nil), Checked: x.CheckTool != nil, Prepared: x.PrepareMessages != nil,
 		MaxSteps: x.MaxSteps, System: x.System, Trace: x.Trace,
 		History: storeMessages(x.History), Messages: storeMessages(x.Messages),
 	}
@@ -275,7 +277,7 @@ func (a *Agent) resume(ctx context.Context, id string, decision Decision, opts R
 		return Result{}, err
 	}
 	c := run.state
-	if opts.ToolParallelism < 0 || (session != nil) != (c.Turns != nil) || c.Definition != a.definitionID(opts.Revision) ||
+	if opts.ToolParallelism < 0 || (session != nil) != (c.Turns != nil) || c.Definition != a.definitionID(opts.Revision, opts.DecisionHint != nil) ||
 		(c.Checked && opts.CheckTool == nil) || (c.Prepared && opts.PrepareMessages == nil) || len(opts.History) > 0 ||
 		(opts.MaxTokens != 0 && opts.MaxTokens != c.Trace.MaxTokens) ||
 		(opts.System != "" && opts.System != c.System) || (opts.MaxSteps != 0 && opts.MaxSteps != c.MaxSteps) ||

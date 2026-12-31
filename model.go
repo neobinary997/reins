@@ -6,6 +6,7 @@ import "github.com/neobinary997/reins/model"
 type (
 	Model          = model.Model
 	Request        = model.Request
+	DecisionInput  = model.DecisionInput
 	Reply          = model.Reply
 	Attempt        = model.Attempt
 	Role           = model.Role

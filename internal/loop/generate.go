@@ -24,6 +24,10 @@ func (x *Execution) generate(ctx context.Context, req model.Request, step *trace
 	if err == nil && step.Number > 1 && x.TakeSteering != nil {
 		var extra []model.Message
 		extra, err = x.TakeSteering(ctx)
+		if len(extra) > 0 {
+			// The hint was computed before this new user instruction.
+			req.System, snapshot.System = x.System, x.System
+		}
 		x.Messages = append(x.Messages, extra...)
 		req.Messages = append(req.Messages, extra...)
 		snapshot.Messages = append(snapshot.Messages, extra...)

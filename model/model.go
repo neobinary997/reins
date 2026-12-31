@@ -23,6 +23,15 @@ type Message struct {
 	Result *ToolResult
 }
 
+// DecisionInput describes the next eligible decision after a tool batch.
+// Messages is a private copy of this run's unprepared messages, excluding
+// prior turns and pending steering. RemainingSteps includes this decision.
+type DecisionInput struct {
+	RunID          string
+	Messages       []Message
+	RemainingSteps int
+}
+
 // Request is a snapshot of the conversation for one model decision.
 type Request struct {
 	Messages []Message

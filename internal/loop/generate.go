@@ -17,7 +17,7 @@ func (x *Execution) generate(ctx context.Context, req model.Request, step *trace
 		StepID: step.ID, Model: x.Model.Name,
 		Input: trace.Content{State: trace.NotProduced}, Reply: trace.Content{State: trace.NotProduced},
 	}
-	snapshot := model.Request{Messages: CloneMessages(req.Messages), Tools: cloneDefinitions(req.Tools), System: req.System}
+	snapshot := CloneRequest(req)
 	x.emit(ctx, trace.ModelStarting, step.ID, call.Record, call.Model, "")
 	// Claim queued input only at dispatch, after the last cancelable hook.
 	err := ctx.Err()

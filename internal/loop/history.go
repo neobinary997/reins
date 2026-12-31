@@ -89,3 +89,8 @@ func CloneMessages(messages []model.Message) []model.Message {
 	}
 	return out
 }
+
+// CloneRequest isolates mutable fields and omits the streaming callback.
+func CloneRequest(req model.Request) model.Request {
+	return model.Request{Messages: CloneMessages(req.Messages), Tools: cloneDefinitions(req.Tools), System: req.System}
+}

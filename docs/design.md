@@ -22,6 +22,7 @@ SDK 的根模块为 `github.com/neobinary997/reins`，保持 Go 1.22 和标准�
 | --- | --- | --- |
 | 根包 `reins` | Agent 入口、工具注册、运行配置、会话、检查点保存与领取 | `internal/loop`、`model`、`trace` |
 | `internal/loop` | 历史校验、模型调用、工具调度、暂停与继续执行、生成执行记录 | `model`、`trace` |
+| `window` | 可选的请求估算和旧工具结果裁剪 | `internal/loop`、`model` |
 | `model` | 模型请求、回复、消息、工具调用与请求尝试 | `trace` |
 | `trace` | 执行记录、事件与采集类型、快照和用量汇总 | 无 |
 | `eval` | 离线检查、外部证据和[实验比较](experiments.md) | `trace` |

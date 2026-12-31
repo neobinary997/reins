@@ -176,6 +176,28 @@ fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
 
 开启 `ModelInput` 采集后，`ModelCall.Input` 对应准备完成并追加插话后交给 `Generate` 的请求快照。包装层或适配器对请求副本的修改不会写回历史或这份快照。例如，包装层只向下游转发最后一条消息时，采集内容仍可能包含全部历史。若需验证压缩后的指令或具体 HTTP 请求，由应用在转发处按需采集、脱敏，并按 Run ID 和记录 ID [关联外部证据](evaluation.md#准备输入)。
 
+### 可选的请求窗口
+
+将 [`window.Policy`](../window/policy.go) 的 `Prepare` 交给 `RunOptions.PrepareMessages`。以下[示例](../window/policy_test.go)只允许裁剪 `log` 的成功结果，保留首尾各一行和所有含 `ERROR` 的完整行。每段省略处都有标记。
+
+```go
+policy := window.Policy{
+    Limit: 4096, Reserve: 512, Strict: true,
+    Tools: map[string]window.Reducer{
+        "log": window.Excerpt(1, func(line string) bool {
+            return strings.Contains(line, "ERROR")
+        }),
+    },
+}
+opts := reins.RunOptions{PrepareMessages: policy.Prepare}
+```
+
+目标是 `Limit - Reserve`，示例为 3,584 个 SDK 请求快照 JSON 字节。估算包括系统指令、工具定义和全部消息。可用 `Estimate` 对请求副本估算 Token，此时上限与预留量也按 Token 填写。`Observe` 收到的 `Report` 分列处理前后的字节数、估值、目标和替换数量。预留量由应用按插话、提示、输出和适配器开销设置。实际输入仍取决于后续处理和厂商编码，服务端返回的用量单独见 `Result.Usage`。
+
+未超目标时不调用裁剪函数。超出时按消息顺序处理，保留请求末尾刚收到的整批工具结果、失败和中断信息、用户消息及全部调用参数。工具名按批次内的调用 ID 匹配。应用可检查 `Result.Call` 和 `Index`，对重要结果返回空串跳过，其余返回摘录、摘要或可取回的引用。只接受 JSON 字节减少且估值不增加的替换，达到目标就停止。不要把需要原样保留的审批凭据或写入确认列入可裁剪范围。
+
+仍超目标时默认返回已处理的消息，应用可检查 `Report.After > Report.Target`。严格模式返回 `window.ErrTooLarge`，沿用 `preparation_error`，不开始该步或消费待交付插话。估算或裁剪函数报错时，两种模式都会停止。每步都从完整历史重新准备，回调应可重复执行。恢复时重新提供相同配置、回调和权限范围。[本地 HTTP 测试](../window/run_test.go)核对审批前后的请求、后续追问和严格模式失败。
+
 ## 对照事件和记录
 
 事件按单次运行内的发生顺序交付，使用 `RunID`、`StepID` 和 `RecordID` 定位记录。模型适配器返回后，Loop 按报告顺序发出 `AttemptReported`，随后发出 `ModelFinished`。事件时间表示交付时刻，提供商请求的时间见 Attempt。

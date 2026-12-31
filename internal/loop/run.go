@@ -190,7 +190,7 @@ func (x *Execution) prepareRequest(ctx context.Context) (model.Request, error) {
 	if x.PrepareMessages == nil {
 		return req, nil
 	}
-	prepared, err := x.PrepareMessages(ctx, model.Request{Messages: CloneMessages(messages), Tools: cloneDefinitions(x.Definitions), System: x.System})
+	prepared, err := x.PrepareMessages(ctx, CloneRequest(req))
 	if err != nil {
 		return model.Request{}, err
 	}

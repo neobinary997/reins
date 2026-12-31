@@ -25,7 +25,7 @@ func (x *Execution) capture(ctx context.Context, id string, kind trace.ContentKi
 	case error:
 		text = v.Error()
 	default:
-		data, err := marshalSnapshot(v)
+		data, err := MarshalSnapshot(v)
 		if err != nil {
 			return skipped
 		}
@@ -41,9 +41,9 @@ func (x *Execution) capture(ctx context.Context, id string, kind trace.ContentKi
 	return out
 }
 
-// Capture malformed arguments as bytes, without changing the conversation or
+// MarshalSnapshot captures malformed arguments as bytes, without changing the conversation or
 // allowing a single invalid RawMessage to suppress the rest of the evidence.
-func marshalSnapshot(value any) ([]byte, error) {
+func MarshalSnapshot(value any) ([]byte, error) {
 	type call struct {
 		model.ToolCall
 		InvalidArguments *[]byte `json:",omitempty"`

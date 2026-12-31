@@ -157,3 +157,17 @@ func TestDetectChangedAnswerStartsNewCycle(t *testing.T) {
 		t.Fatal("missed two complete cycles after the change")
 	}
 }
+
+func TestDetectRetainedInput(t *testing.T) {
+	m := queries("AAA")
+	p := repeat.Policy{Classify: func(r repeat.Result) repeat.Fact {
+		if r.Step == 1 {
+			m[3].Calls[0].Arguments[1] = 'B'
+			m[4].Result = nil
+		}
+		return classify(r)
+	}}
+	if signal, ok := p.Detect(m); !ok || !signal.Confirmed {
+		t.Fatalf("callback changed the measured sequence: %+v", signal)
+	}
+}

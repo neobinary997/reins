@@ -3,8 +3,6 @@
 package repeat
 
 import (
-	"slices"
-
 	"github.com/neobinary997/reins/internal/loop"
 	"github.com/neobinary997/reins/model"
 )
@@ -58,6 +56,8 @@ func (p Policy) Detect(messages []model.Message) (Signal, bool) {
 	if p.Cycles < 2 {
 		p.Cycles = 2
 	}
+	// The classifier can retain the caller's slice through a closure.
+	messages = loop.CloneMessages(messages)
 	var seq sequence
 	step := 0
 	for i, m := range messages {
@@ -80,7 +80,6 @@ func (p Policy) Detect(messages []model.Message) (Signal, bool) {
 				seq = sequence{}
 				continue
 			}
-			call.Arguments = slices.Clone(call.Arguments)
 			seq.add(p, p.Classify(Result{Step: step, Call: call, Content: r.Content}))
 		}
 	}

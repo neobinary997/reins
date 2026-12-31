@@ -2,6 +2,21 @@
 
 每道题从 Reins 的真实修复提交提取。可在宿主机复验可信的历史对照，或让 Agent 使用文件工具修改历史快照，再在 Docker 中运行测试。预设模型使用已知答案，结果只验证执行和评测流程。[百炼实测](#用百炼运行真实模型)由模型根据题面和工具反馈自行修复。
 
+## 长日志修复基线
+
+显式指定 `"suite": "long-log-v1"` 时只运行 `eval-snapshot-long-log`。它沿用 [eval-snapshot-isolation](testdata/eval-snapshot-isolation/task.json) 的父版本、参考修复、回归补丁和独立检查，单独比较，避免把一个历史缺陷统计两次。省略 `suite` 保留原三题、套件版本和旧归档语义。
+
+每个样本在自己的快照中加入[固定的只读日志](long_log.go)。预设模型先用 `read_file` 读取 401 行，在读取源码后仍需找到第 201 行的错误才能发起编辑。前后各 200 行是合成的正常请求。沿用原五个工具、每题 20 步、5 分钟、串行一轮。两份预设修复都应正常回答并通过最终公开测试，只有不完整修复应在 `TestBenchmarkSnapshot` 命中 `snapshot mismatch`。
+
+在仓库根目录复验。第一条只在宿主机执行受信任的预设修复，需要本地 Git 历史。第二条另需 Docker 和已有的 `golang:1.25-alpine` 镜像。
+
+```sh
+REINS_TEST_HISTORY=1 go test -count=1 -v -run '^Test(Historical)?LongLog$' ./benchmarks/coding
+REINS_TEST_DOCKER=1 go test -count=1 -v -run '^TestDockerLongLog$' ./benchmarks/coding
+```
+
+用下面的归档命令时，将配置分别换成 [long-log-reference.json](configs/long-log-reference.json) 和 [long-log-regression.json](configs/long-log-regression.json)。预期仅有一个配对，`acceptance_tests=pass->fail`。预设模型的行为只验证工具、上下文和验收流程。
+
 ## 运行和归档实验
 
 在仓库根目录执行。需要本地 Git 历史、Docker 和已有的 `golang:1.25-alpine` 镜像。两份配置都用预设模型，无需密钥。每次运行创建新的批次 ID，输出文件必须是新路径。
@@ -68,7 +83,7 @@ go run ./cmd/codingbench summary "$base"
 
 ### 实验配置
 
-复制[参考修复](configs/reference.json)、[不完整修复](configs/regression.json)或[真实模型](configs/deepseek.json)的 JSON 文件即可调整实验。`scripted` 和 `model` 必须二选一，`prompt` 和 `readStrategy` 可选，其余四个字段均必填。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。
+复制[参考修复](configs/reference.json)、[不完整修复](configs/regression.json)或[真实模型](configs/deepseek.json)的 JSON 文件即可调整实验。`scripted` 和 `model` 必须二选一，`suite`、`prompt` 和 `readStrategy` 可选，其余四个字段均必填。未知字段、重复设置、空值和非正预算在准备工作区前会被拒绝。
 
 | 字段 | 示例 | 含义 |
 | --- | --- | --- |

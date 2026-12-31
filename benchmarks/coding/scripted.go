@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/neobinary997/reins"
 )
@@ -31,7 +32,7 @@ func applyVariant(ctx context.Context, repo, work string, spec task, variant str
 			}
 		}
 	case "regression":
-		data, err := os.ReadFile(filepath.Join(repo, "benchmarks", "coding", "testdata", spec.ID, "regression.patch"))
+		data, err := os.ReadFile(filepath.Join(repo, "benchmarks", "coding", "testdata", spec.fixtureID(), "regression.patch"))
 		if err != nil {
 			return err
 		}
@@ -75,7 +76,7 @@ func scriptedModel(ctx context.Context, repo string, spec task, w *workspace, va
 	if len(edits) == 0 {
 		return reins.Model{}, fmt.Errorf("empty %s repair for %s", variant, spec.ID)
 	}
-	return repairModel(spec.Prompt, edits), ctx.Err()
+	return repairModel(spec, edits), ctx.Err()
 }
 
 // Prepare known answers outside the agent workspace.
@@ -84,7 +85,7 @@ type scriptedEdit struct {
 	path, before, after string
 }
 
-func repairModel(prompt string, edits []scriptedEdit) reins.Model {
+func repairModel(spec task, edits []scriptedEdit) reins.Model {
 	i := 0
 	return reins.Model{Name: "scripted-repair", Generate: func(ctx context.Context, req reins.Request) (reins.Reply, error) {
 		if err := ctx.Err(); err != nil {
@@ -95,8 +96,11 @@ func repairModel(prompt string, edits []scriptedEdit) reins.Model {
 		}
 		last := req.Messages[len(req.Messages)-1]
 		if last.Result == nil {
-			if last.Text != prompt || len(edits) == 0 {
+			if last.Text != spec.Prompt || len(edits) == 0 {
 				return reins.Reply{}, fmt.Errorf("unexpected task or empty repair")
+			}
+			if spec.ID == longLogCase {
+				return toolCall("incident", "read_file", `{"path":"incident.log"}`), nil
 			}
 		} else {
 			r := last.Result
@@ -107,7 +111,14 @@ func repairModel(prompt string, edits []scriptedEdit) reins.Model {
 				return reins.Reply{FinishReason: reins.FinishStop, Text: r.Content}, nil
 			case r.ErrorKind != "":
 				return reins.Reply{}, fmt.Errorf("%s failed: %s", r.CallID, r.Content)
+			case spec.ID == longLogCase && r.CallID == "incident":
+				if !strings.Contains(r.Content, logFailure) {
+					return reins.Reply{}, fmt.Errorf("missing incident diagnostic")
+				}
 			case i < len(edits) && r.CallID == fmt.Sprintf("read-%d", i):
+				if spec.ID == longLogCase && !hasIncident(req.Messages) {
+					return reins.Reply{}, fmt.Errorf("incident diagnostic lost before edit")
+				}
 				edit := edits[i]
 				if r.Content != edit.before {
 					return reins.Reply{}, fmt.Errorf("unexpected initial source for %s", edit.path)
@@ -132,4 +143,15 @@ func toolCall(id, name, args string) reins.Reply {
 	return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{
 		{ID: id, Name: name, Arguments: json.RawMessage(args)},
 	}}
+}
+
+// Require the original diagnostic even after a later source read. This
+// catches a window that keeps only the last tool result.
+func hasIncident(messages []reins.Message) bool {
+	for _, m := range messages {
+		if r := m.Result; r != nil && r.CallID == "incident" && r.Source == "tool" && r.ErrorKind == "" && strings.Contains(r.Content, logFailure) {
+			return true
+		}
+	}
+	return false
 }

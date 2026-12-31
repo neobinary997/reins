@@ -18,6 +18,7 @@ import (
 // Make each experiment specify its entire budget. Neither CLI defaults nor
 // changes to the runner's defaults should change a saved configuration.
 type experimentConfig struct {
+	Suite        string `json:"suite,omitempty"`
 	Scripted     string `json:"scripted,omitempty"`
 	Model        string `json:"model,omitempty"`
 	Prompt       string `json:"prompt,omitempty"`
@@ -32,7 +33,7 @@ type experimentConfig struct {
 func (c *experimentConfig) UnmarshalJSON(data []byte) error {
 	var cfg experimentConfig
 	fields := map[string]any{
-		"scripted": &cfg.Scripted, "model": &cfg.Model, "repeats": &cfg.Repeats, "parallelism": &cfg.Parallelism,
+		"suite": &cfg.Suite, "scripted": &cfg.Scripted, "model": &cfg.Model, "repeats": &cfg.Repeats, "parallelism": &cfg.Parallelism,
 		"maxSteps": &cfg.MaxSteps, "timeout": &cfg.Timeout, "prompt": &cfg.Prompt, "readStrategy": &cfg.ReadStrategy,
 	}
 	if arguments(data, fields) != nil {
@@ -41,6 +42,10 @@ func (c *experimentConfig) UnmarshalJSON(data []byte) error {
 	if fields["prompt"] == nil && cfg.Prompt == "" || fields["readStrategy"] == nil && cfg.ReadStrategy == "" {
 		return errors.New("expected a non-empty version for prompt or readStrategy")
 	}
+	if fields["suite"] == nil && cfg.Suite == "" {
+		return errors.New("expected a non-empty suite")
+	}
+	delete(fields, "suite")
 	delete(fields, "prompt")
 	delete(fields, "readStrategy")
 	if len(fields) != 1 || (fields["model"] == nil && fields["scripted"] == nil) {
@@ -53,6 +58,9 @@ func (c *experimentConfig) UnmarshalJSON(data []byte) error {
 var modelCode = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 func (c experimentConfig) options() (batch.Options, error) {
+	if c.Suite != "" && c.Suite != longLogSuite {
+		return batch.Options{}, errors.New("unknown coding suite")
+	}
 	var variant string
 	switch {
 	case c.Model == "" && (c.Scripted == "reference" || c.Scripted == "regression"):
@@ -176,10 +184,16 @@ func (a *experimentArchive) load(path string) (batch.Result, error) {
 		limit = a.Budget.MaxTokens
 	}
 	if a.Batch.Variant != opts.Variant || a.Batch.Repeats != opts.Repeats ||
-		a.Batch.SuiteRevision != codingRevision(a.Config.MaxSteps, opts.Timeout, limit) {
+		a.Batch.SuiteRevision != codingRevision(a.Config.Suite, a.Config.MaxSteps, opts.Timeout, limit) {
 		return batch.Result{}, errors.New("archive configuration does not match batch")
 	}
+	if a.Config.Suite == longLogSuite && (len(a.Batch.Cases) != 1 || a.Batch.Cases[0].ID != longLogCase) {
+		return batch.Result{}, errors.New("long log case does not match configuration")
+	}
 	for _, c := range a.Batch.Cases {
+		if c.ID == longLogCase && a.Config.Suite != longLogSuite {
+			return batch.Result{}, errors.New("unexpected long log case")
+		}
 		if !slices.Equal(c.Required, requiredChecks()) {
 			return batch.Result{}, fmt.Errorf("unexpected required checks for %q", c.ID)
 		}

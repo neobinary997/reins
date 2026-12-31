@@ -156,7 +156,7 @@ func historicalUsage(repo, model string, suite batch.Suite, opts batch.Options, 
 	var a experimentArchive
 	r, err := a.load(filepath.Join(repo, "benchmarks", "coding", "baselines", model+".json"))
 	if err != nil || a.Budget != nil || a.Config.Parallelism != max(1, opts.Parallelism) ||
-		r.Variant != opts.Variant || r.SuiteRevision != codingRevision(steps, opts.Timeout, 0) ||
+		r.Variant != opts.Variant || r.SuiteRevision != codingRevision(a.Config.Suite, steps, opts.Timeout, 0) ||
 		r.Repeats != max(1, opts.Repeats) || len(r.Cases) != len(suite.Cases) {
 		return 0, false
 	}

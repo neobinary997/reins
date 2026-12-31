@@ -19,6 +19,7 @@ import (
 type codingRunner struct {
 	prepareMessages func(context.Context, reins.Request) ([]reins.Message, error)
 	repo            string
+	suite           string
 	scripted        string
 	newModel        func(caseID string) reins.Model
 	system          string
@@ -31,8 +32,11 @@ type codingRunner struct {
 
 // Bump v1 when the fixed tasks, tools, sandbox or checks change. The
 // model and system prompt belong to the caller's variant, not the suite.
-func codingRevision(steps int, timeout time.Duration, maxTokens int64) string {
-	revision := fmt.Sprintf("reins-history-v1/steps=%d/timeout=%s", steps, timeout)
+func codingRevision(suite string, steps int, timeout time.Duration, maxTokens int64) string {
+	if suite == "" {
+		suite = "history-v1"
+	}
+	revision := fmt.Sprintf("reins-%s/steps=%d/timeout=%s", suite, steps, timeout)
 	if maxTokens > 0 {
 		revision += fmt.Sprintf("/max-tokens=%d", maxTokens)
 	}
@@ -48,7 +52,7 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 		return batch.Result{}, fmt.Errorf("%w: expected one model source and a nonnegative step limit", eval.ErrInvalidInput)
 	}
 	dir := filepath.Join(r.repo, "benchmarks", "coding", "testdata")
-	tasks, err := loadTasks(dir)
+	tasks, err := suiteTasks(dir, r.suite)
 	if err != nil {
 		return batch.Result{}, err
 	}
@@ -65,7 +69,7 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 		}
 		limit = r.budget.MaxTokens
 	}
-	suite := batch.Suite{Revision: codingRevision(r.maxSteps, opts.Timeout, limit)}
+	suite := batch.Suite{Revision: codingRevision(r.suite, r.maxSteps, opts.Timeout, limit)}
 	specs := make(map[string]task, len(tasks))
 	for _, spec := range tasks {
 		specs[spec.ID] = spec
@@ -131,7 +135,7 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 				return run, err
 			},
 			Collect: func(ctx context.Context, runID string) ([]eval.Evidence, error) {
-				return w.collect(ctx, spec, filepath.Join(dir, spec.ID), runID)
+				return w.collect(ctx, spec, filepath.Join(dir, spec.fixtureID()), runID)
 			},
 		}, nil
 	})

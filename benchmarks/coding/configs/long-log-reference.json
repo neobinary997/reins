@@ -1,0 +1,8 @@
+{
+  "suite": "long-log-v1",
+  "scripted": "reference",
+  "repeats": 1,
+  "parallelism": 1,
+  "maxSteps": 20,
+  "timeout": "5m"
+}

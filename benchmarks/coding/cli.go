@@ -133,7 +133,7 @@ func runExperiment(ctx context.Context, repo, config, path string, budget *token
 	}
 	a := experimentArchive{Config: cfg, Budget: budget, Diagnostics: make(map[string]sampleDiagnostics)}
 	runner := codingRunner{
-		repo: repo, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps, diagnostics: a.Diagnostics, budget: budget,
+		repo: repo, suite: cfg.Suite, scripted: cfg.Scripted, maxSteps: cfg.MaxSteps, diagnostics: a.Diagnostics, budget: budget,
 		finishHints: cfg.Prompt == finishPromptVersion,
 	}
 	if (budget != nil) != (cfg.Model != "") {

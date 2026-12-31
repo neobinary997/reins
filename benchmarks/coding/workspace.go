@@ -46,7 +46,17 @@ func (spec task) workspace(ctx context.Context, repo string) (*workspace, error)
 		}
 		return nil, fmt.Errorf("export %s from %s^ (requires local Git history): %w", spec.ID, spec.Fix, err)
 	}
-	return readWorkspace(ctx, spec.Package, bytes.NewReader(data))
+	w, err := readWorkspace(ctx, spec.Package, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if spec.ID == longLogCase {
+		if _, exists := w.files["incident.log"]; exists {
+			return nil, errors.New("incident.log already present in snapshot")
+		}
+		w.files["incident.log"] = incidentLog()
+	}
+	return w, nil
 }
 
 const maxFileSize = 1 << 20

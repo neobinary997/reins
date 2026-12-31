@@ -53,7 +53,7 @@ check_sdk() (
     if [[ ! -f window/policy.go ]]; then
         tags+=(reins_pre_window)
     fi
-    if [[ ! -f repeat/detect.go ]]; then
+    if [[ ! -f repeat/hint.go ]]; then
         tags+=(reins_pre_repeat)
     fi
     if (( ${#tags[@]} )); then

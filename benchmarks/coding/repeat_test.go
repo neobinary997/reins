@@ -37,7 +37,8 @@ func classifyWorkspaceResult(r repeat.Result, version int) repeat.Fact {
 	return fact
 }
 
-func TestRepeatDiagnostics(t *testing.T) {
+func installRepeatTestReports(t *testing.T) {
+	t.Helper()
 	fakeDocker(t, `
 name=TestPublic
 status=pass
@@ -50,7 +51,10 @@ printf '{"Action":"run","Package":"local/src","Test":"%s"}\n' "$name"
 printf '{"Action":"%s","Package":"local/src","Test":"%s"}\n' "$status" "$name"
 printf '{"Action":"%s","Package":"local/src"}\n' "$status"
 test "$status" = pass`)
+}
 
+func TestRepeatDiagnostics(t *testing.T) {
+	installRepeatTestReports(t)
 	read := func(args string) reins.Reply { return toolCall("r", "read_file", args) }
 	partial := read(`{"path":"src/a.go","end_line":2}`)
 	overlap := read(`{"path":"src/a.go","start_line":2}`)
@@ -162,5 +166,74 @@ test "$status" = pass`)
 	baseline, observed := run(false), run(true)
 	if !reflect.DeepEqual(observed, baseline) {
 		t.Fatal("observation changed requests, workspace or diagnostics")
+	}
+}
+
+// Keep the initial prompt, model, tools and budget fixed. The model finishes
+// only when the request carries both a repetition and a current package pass.
+func TestRepeatFinish(t *testing.T) {
+	installRepeatTestReports(t)
+	var baseline map[string]string
+	for _, enabled := range []bool{false, true} {
+		w := sampleFiles()
+		ctx, cancel := context.WithCancelCause(context.Background())
+		var versions []int
+		var hints []int
+		model := reins.Model{Name: "probe", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+			if len(req.Messages) == 1 {
+				return toolCall("edit", "edit_file", `{"path":"src/a.go","old_text":"aaa","new_text":"fix"}`), nil
+			}
+			last := req.Messages[len(req.Messages)-1].Result
+			if last == nil || last.ErrorKind != "" {
+				return reins.Reply{}, fmt.Errorf("missing successful tool result")
+			}
+			if req.System != codingPrompt {
+				hints = append(hints, w.progress.step)
+				if last.Content != "Tests passed." || !strings.Contains(req.System, "3 times") || !strings.Contains(req.System, finishAdvice) {
+					return reins.Reply{}, fmt.Errorf("unexpected guidance")
+				}
+				return reins.Reply{FinishReason: reins.FinishStop, Text: "Edited and tested."}, nil
+			}
+			return toolCall("test", "run_tests", "{}"), nil
+		}}
+		agent, err := reins.New(model, w.tools("TestPublic", cancel)...)
+		if err != nil {
+			cancel(err)
+			t.Fatal(err)
+		}
+		policy := repeat.Policy{Classify: func(r repeat.Result) repeat.Fact { return classifyWorkspaceResult(r, versions[r.Step-1]) }}
+		opts := reins.RunOptions{System: codingPrompt, MaxSteps: 6, Observe: func(_ context.Context, e reins.Event) {
+			switch e.Kind {
+			case reins.StepStarted:
+				w.progress.step++
+			case reins.ToolFinished:
+				versions = append(versions, w.progress.counts.WorkspaceVersion)
+			}
+		}}
+		if enabled {
+			opts.DecisionHint = func(ctx context.Context, d reins.DecisionInput) string {
+				hint := policy.Hint(ctx, d)
+				if hint != "" && w.progress.verification == packagePassed && w.progress.counts.WorkspaceVersion > 0 {
+					hint += " " + w.progress.finishHint(d.RemainingSteps)
+				}
+				return hint
+			}
+		}
+		result, err := agent.RunWith(ctx, "edit and test", opts)
+		cancel(nil)
+		counts, summary := w.progress.snapshot(), result.Trace.Summary()
+		if err != nil || counts.WorkspaceVersion != 1 || counts.FirstPublicPassStep != 2 || w.files["src/a.go"] != "fix\r\n猫.a\nthird" {
+			t.Fatalf("enabled=%v workspace=%+v err=%v", enabled, counts, err)
+		}
+		t.Logf("enabled=%v model=%d tools=%d repeats=%d hints=%v stop=%s", enabled, summary.ModelCalls, summary.ToolsStarted, counts.RepeatedTests, hints, result.Trace.StopReason)
+		if !enabled {
+			baseline = w.files
+			if result.Trace.StopReason != trace.StepLimit || summary.ModelCalls != 6 || summary.ToolsStarted != 6 || counts.RepeatedTests != 4 || len(hints) != 0 {
+				t.Fatal("unexpected control")
+			}
+		} else if result.Trace.StopReason != trace.Completed || summary.ModelCalls != 5 || summary.ToolsStarted != 4 || counts.RepeatedTests != 2 ||
+			!reflect.DeepEqual(hints, []int{5}) || !reflect.DeepEqual(w.files, baseline) {
+			t.Fatal("changed final files or unexpected decisions")
+		}
 	}
 }

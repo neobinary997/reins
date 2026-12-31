@@ -84,13 +84,18 @@ func (p Policy) Prepare(ctx context.Context, req model.Request) ([]model.Message
 	if err != nil {
 		return nil, err
 	}
+	// A wrapper may retain req in a callback closure. Isolate the measured
+	// messages before any callback can change them, even when no edit is due.
+	target := p.Limit - p.Reserve
+	if p.Estimate != nil || p.Observe != nil || (len(data) > target && len(p.Tools) > 0) {
+		req = loop.CloneRequest(req)
+	}
 	n, err := p.estimate(ctx, req, len(data))
 	if err != nil {
 		return nil, err
 	}
-	report := Report{BeforeBytes: len(data), AfterBytes: len(data), Before: n, After: n, Target: p.Limit - p.Reserve}
+	report := Report{BeforeBytes: len(data), AfterBytes: len(data), Before: n, After: n, Target: target}
 	if n > report.Target && len(p.Tools) > 0 {
-		req.Messages = loop.CloneMessages(req.Messages)
 		if err := p.reduce(ctx, req, &report); err != nil {
 			return nil, err
 		}

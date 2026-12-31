@@ -187,3 +187,30 @@ func TestPolicyOrderAndRollback(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicyRetainedInput(t *testing.T) {
+	for _, hook := range []string{"estimate", "observe"} {
+		t.Run(hook, func(t *testing.T) {
+			req := sampleRequest()
+			mutate := func() {
+				req.Messages[0].Text = strings.Repeat("too large", 4096)
+				req.Messages[1].Calls[0].Arguments[0] = '!'
+				req.Messages[2].Result.Content = "changed"
+			}
+			p := window.Policy{Limit: 8192, Strict: true}
+			if hook == "estimate" {
+				p.Estimate = func(_ context.Context, r reins.Request) (int, error) {
+					mutate()
+					b, err := json.Marshal(r)
+					return len(b), err
+				}
+			} else {
+				p.Observe = func(window.Report) { mutate() }
+			}
+			got, err := p.Prepare(context.Background(), req)
+			if err != nil || !reflect.DeepEqual(got, sampleRequest().Messages) {
+				t.Fatalf("callback changed measured messages: %v", err)
+			}
+		})
+	}
+}

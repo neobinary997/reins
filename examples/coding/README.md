@@ -59,6 +59,19 @@ go test -count=1 -v -run '^Test(RevisionWindow|ScopedSnapshot.*)$' ./examples/co
 
 三组分别验证保留完整历史、丢弃旧值、按需取回。统计从首轮读写到回答追问的所有模型请求，另列追问部分。窗口组的追问包含取回后再次发送的请求。三组都未使用摘要模型，无服务端用量，不能由 JSON 字节推算 Token 收益。
 
+### 预算、窗口和重复提示的组合验证
+
+[`TestCombinedPolicies`](combined_test.go) 使用公开 SDK 接口和 [本地 Chat Completions 接收端](combined_http_test.go)，无需模型密钥。在仓库根目录运行第一条命令可用本机 Go 执行固定修复。第二条将公开测试和独立验收放入隔离容器，需要 Docker 和已有的 `golang:1.25-alpine` 镜像。
+
+```sh
+go test -count=1 -v -run '^TestCombinedPolicies$' ./examples/coding
+REINS_TEST_DOCKER=1 go test -count=1 -v -run '^TestCombinedPolicies$' ./examples/coding
+```
+
+每组从单独的临时项目开始。预设模型读取带旧示例的 `parser.go` 和 401 行合成日志，申请写入固定修复。审批前核对磁盘仍为旧版，在空 Session 中领取文件检查点后只写一次。公开 Go 测试在相同源文件上实际执行三次。首轮使用 18 KiB 的软窗口，预留 1 KiB。首次使用日志时保留全文，即使该批最新结果已经超过目标。写入后只保留首尾和第 201 行错误，提示策略仍能看到完整工具结果。追问时改用严格窗口，旧版文件正文替换为会话内引用。
+
+本地服务每次固定报告 8 个输入和 2 个输出 Token。两组的前 6 个 HTTP 请求逐字节相同。上限 70 时第 7 次请求收到一次重复提示并返回总结。上限 60 时，第 3 次测试完成后以 `token_limit` 结束，保留该批工具结果。两组随后均以新预算追问，只允许执行一次 `read_snapshot`，从实际取回的旧示例行和写入参数中提取两版记录。最终重新运行 `TestCSV` 和 `TestCompatibility` 检查磁盘产物。固定用量只用于验证调度边界，不能衡量真实模型的效率。
+
 ### 上下文压缩对比
 
 [上下文实验](../../docs/context-compression.md)比较完整保留、按批次裁剪、改写后裁剪、两种全文恢复提示和局部恢复。后三组在成功改写且新版全文仍可见时将旧正文换成引用。模型可用 [`read_snapshot`](recovery_test.go) 取回本次运行的旧版。

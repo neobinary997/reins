@@ -215,6 +215,12 @@ func scriptedLookup(_ context.Context, req reins.Request) (reins.Reply, error) {
 }
 
 func scriptedRevision(_ context.Context, req reins.Request) (reins.Reply, error) {
+	return revisionReply(req.Messages[2].Result.Content, req.Messages[3].Calls[0].Arguments, req.Messages[len(req.Messages)-1].Result)
+}
+
+// Other scenarios can supply the same evidence even when the read and
+// write are separated by additional tool batches.
+func revisionReply(original string, write json.RawMessage, last *reins.ToolResult) (reins.Reply, error) {
 	example := func(src string) string {
 		if _, text, ok := strings.Cut(src, "// Example: "); ok {
 			line, _, _ := strings.Cut(text, "\n")
@@ -223,12 +229,10 @@ func scriptedRevision(_ context.Context, req reins.Request) (reins.Reply, error)
 		return "UNKNOWN"
 	}
 	var args map[string]string
-	if err := json.Unmarshal(req.Messages[3].Calls[0].Arguments, &args); err != nil {
+	if err := json.Unmarshal(write, &args); err != nil {
 		return reins.Reply{}, err
 	}
-	original := req.Messages[2].Result.Content
 	if _, hint, ok := strings.Cut(original, "read_snapshot"); ok {
-		last := req.Messages[len(req.Messages)-1].Result
 		if last == nil {
 			arguments := json.RawMessage(strings.Trim(hint, "()"))
 			if text, partial := strings.CutPrefix(hint, " using ref "); partial {

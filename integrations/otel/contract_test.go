@@ -446,3 +446,29 @@ func TestToolAfterModel(t *testing.T) {
 		})
 	}
 }
+
+func TestBudgetStopExport(t *testing.T) {
+	for _, reason := range []trace.StopReason{"token_limit", "usage_unknown"} {
+		t.Run(string(reason), func(t *testing.T) {
+			r := sample()
+			r.Status, r.StopReason = trace.Stopped, reason
+			st := &r.Steps[0]
+			st.ModelCall.FinishReason = "tool_calls"
+			st.ToolCalls = []trace.ToolCall{{Record: trace.Record{ID: "tool", Status: trace.Succeeded, StartedAt: r.EndedAt, EndedAt: r.EndedAt}, StepID: st.ID, CallID: "write", Name: "write", RequestedAt: r.EndedAt, ResultSource: "tool"}}
+			n := int64(5)
+			st.ModelCall.Attempts[0].InputTokens = &n
+			if reason == "token_limit" {
+				st.ModelCall.Attempts[0].OutputTokens = &n
+			}
+			e := receive(t, func(req *collector.ExportTraceServiceRequest) {
+				root := req.ResourceSpans[0].ScopeSpans[0].Spans[0]
+				if root.GetStatus().GetCode() == ot.Status_STATUS_CODE_ERROR || lifecycleAttr(root.Attributes, "reins.stop_reason").GetStringValue() != string(reason) || intAttr(root, "reins.tools_started") != 1 {
+					t.Errorf("unexpected root: %v", root)
+				}
+			})
+			if result, err := e.Export(t.Context(), r); err != nil || result.State != otel.Accepted {
+				t.Fatalf("%+v %v", result, err)
+			}
+		})
+	}
+}

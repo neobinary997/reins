@@ -219,7 +219,7 @@ func (t *tree) step(root *ot.Span, r trace.Run, st trace.Step, i int) {
 	output := r.Output.State
 	hasOutput := output == trace.Complete || output == trace.Redacted || output == trace.NotCaptured
 	if i < len(r.Steps) || hasOutput || r.StopReason == trace.Completed ||
-		r.StopReason == trace.StepLimit || r.StopReason == trace.CheckError ||
+		r.StopReason == trace.StepLimit || r.StopReason == "token_limit" || r.StopReason == "usage_unknown" || r.StopReason == trace.CheckError ||
 		r.StopReason == trace.CheckpointError || r.StopReason == trace.InvalidResponse && m.FinishReason != "" {
 		local.StopReason = trace.StepLimit
 	}
@@ -268,7 +268,13 @@ func (t *tree) step(root *ot.Span, r trace.Run, st trace.Step, i int) {
 }
 
 func convert(cfg Config, r trace.Run) (*collector.ExportTraceServiceRequest, Result, error) {
-	terminal := map[trace.StopReason]trace.Status{trace.Completed: trace.Succeeded, trace.ModelError: trace.Failed, trace.InvalidResponse: trace.Failed, trace.StepLimit: trace.Stopped, trace.ContextCanceled: trace.Canceled, trace.CheckError: trace.Failed, trace.CheckpointError: trace.Failed, "preparation_error": trace.Failed}
+	// String literals also support the integration module's older SDK.
+	terminal := map[trace.StopReason]trace.Status{
+		trace.Completed: trace.Succeeded, trace.ContextCanceled: trace.Canceled,
+		trace.StepLimit: trace.Stopped, "token_limit": trace.Stopped, "usage_unknown": trace.Stopped,
+		trace.ModelError: trace.Failed, trace.InvalidResponse: trace.Failed, trace.CheckError: trace.Failed,
+		trace.CheckpointError: trace.Failed, "preparation_error": trace.Failed,
+	}
 	if r.Version != 1 || strings.TrimSpace(r.ID) == "" || r.Status == "" || terminal[r.StopReason] != r.Status || r.StartedAt.IsZero() || r.EndedAt.IsZero() {
 		return nil, Result{}, ErrInput
 	}

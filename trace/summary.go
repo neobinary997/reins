@@ -86,6 +86,13 @@ func (r Run) Summary() Summary {
 			missingRecords = true
 		}
 	}
+	// A truncated run can still end in a perfectly paired tool batch.
+	// Check the visible totals against the recorded decision boundary.
+	u := s.Usage
+	if end == TokenLimit && r.MaxTokens > 0 && u.InputTokens < r.MaxTokens-u.OutputTokens ||
+		end == UsageUnknown && u.InputComplete && u.OutputComplete {
+		missingRecords = true
+	}
 	if missingRecords {
 		s.Usage.InputComplete, s.Usage.OutputComplete = false, false
 	}
@@ -114,7 +121,7 @@ func (step *Step) conflictsWithEnd(end StopReason) bool {
 	case CheckError:
 		// A check fails after a successful model call, but fails the step.
 		return step.Status == Succeeded || call.Status == Failed || call.FinishReason == "stop"
-	case AwaitingApproval, StepPaused, CheckpointError:
+	case AwaitingApproval, StepPaused, CheckpointError, TokenLimit, UsageUnknown:
 		return len(step.ToolCalls) == 0 || call.Status == Failed || call.FinishReason == "stop" ||
 			(end == AwaitingApproval && step.Status != Paused)
 	}
@@ -127,7 +134,7 @@ func (reason StopReason) requiresModel() bool {
 
 func (reason StopReason) requiresReply() bool {
 	switch reason {
-	case Completed, StepLimit, CheckError, AwaitingApproval, StepPaused, CheckpointError:
+	case Completed, StepLimit, TokenLimit, UsageUnknown, CheckError, AwaitingApproval, StepPaused, CheckpointError:
 		return true
 	}
 	return false

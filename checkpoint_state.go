@@ -122,6 +122,10 @@ func (a *Agent) save(ctx context.Context, x *loop.Execution, opts RunOptions, se
 		MaxSteps: x.MaxSteps, System: x.System, Trace: x.Trace,
 		History: storeMessages(x.History), Messages: storeMessages(x.Messages),
 	}
+	// A v1 reader would ignore the limit and resume unbounded.
+	if x.Trace.MaxTokens > 0 {
+		state.Version = 2
+	}
 	if session != nil {
 		state.Turns = make([]turnIndex, len(session.turns))
 		for i, turn := range session.turns {
@@ -147,7 +151,10 @@ func (a *Agent) save(ctx context.Context, x *loop.Execution, opts RunOptions, se
 // A pending batch has exactly one contiguous prefix of paired results.
 func (c *checkpoint) validate(id string, messages []Message) (Pause, error) {
 	r := c.Trace
-	if c.Version != 1 || r.Version != 1 || r.Status != trace.Paused || r.ID == "" || r.AgentID == "" ||
+	if (c.Version != 1 || r.MaxTokens != 0) && (c.Version != 2 || r.MaxTokens <= 0) {
+		return Pause{}, ErrInvalidCheckpoint
+	}
+	if r.Version != 1 || r.Status != trace.Paused || r.ID == "" || r.AgentID == "" ||
 		!r.EndedAt.IsZero() || len(r.Steps) == 0 || len(r.Steps) > c.MaxSteps ||
 		len(messages) == 0 || messages[0].Role != RoleUser || messages[0].Result != nil || len(messages[0].Calls) != 0 {
 		return Pause{}, ErrInvalidCheckpoint
@@ -209,7 +216,7 @@ func (c *checkpoint) validate(id string, messages []Message) (Pause, error) {
 			}
 		}
 	}
-	if pos != len(messages) || (pause.Call == nil && (r.StopReason != trace.StepPaused || len(r.Steps) >= c.MaxSteps)) {
+	if pos != len(messages) || (pause.Call == nil && (r.StopReason != trace.StepPaused || len(r.Steps) >= c.MaxSteps || loop.TokenStop(r) != "")) {
 		return Pause{}, ErrInvalidCheckpoint
 	}
 	return pause, nil
@@ -270,6 +277,7 @@ func (a *Agent) resume(ctx context.Context, id string, decision Decision, opts R
 	c := run.state
 	if opts.ToolParallelism < 0 || (session != nil) != (c.Turns != nil) || c.Definition != a.definitionID(opts.Revision) ||
 		(c.Checked && opts.CheckTool == nil) || (c.Prepared && opts.PrepareMessages == nil) || len(opts.History) > 0 ||
+		(opts.MaxTokens != 0 && opts.MaxTokens != c.Trace.MaxTokens) ||
 		(opts.System != "" && opts.System != c.System) || (opts.MaxSteps != 0 && opts.MaxSteps != c.MaxSteps) ||
 		(opts.Metadata != nil && !maps.Equal(opts.Metadata, c.Trace.Metadata)) {
 		return Result{}, fmt.Errorf("%w: incompatible agent or run options", ErrInvalidCheckpoint)

@@ -267,3 +267,23 @@ func checkArchivedBudget(t *testing.T, r trace.Run, steps, calls, attempts int, 
 		}
 	}
 }
+
+func TestTokenBudgetMissingFinalBatch(t *testing.T) {
+	n, one := int64(49), int64(1)
+	for _, reason := range []trace.StopReason{trace.TokenLimit, trace.UsageUnknown} {
+		r := trace.Run{Record: trace.Record{ID: "r", Status: trace.Stopped}, Version: 1, MaxTokens: 100, StopReason: reason}
+		for i := 1; i <= 2; i++ {
+			r.Steps = append(r.Steps, trace.Step{Number: i, Record: trace.Record{Status: trace.Succeeded}, ModelCall: trace.ModelCall{
+				FinishReason: "tool_calls", Attempts: []trace.Attempt{{InputTokens: &n, OutputTokens: &one}},
+			}, ToolCalls: []trace.ToolCall{{Record: trace.Record{Status: trace.Succeeded}}}})
+		}
+		if reason == trace.UsageUnknown {
+			r.Steps[1].ModelCall.Attempts[0].OutputTokens = nil
+		}
+		if u := r.Summary().Usage; !u.InputComplete || u.InputTokens != 98 || u.OutputComplete != (reason == trace.TokenLimit) {
+			t.Fatalf("%s: %+v", reason, u)
+		}
+		r.Steps = r.Steps[:1]
+		checkArchivedBudget(t, r, 1, 1, 1, 49, false)
+	}
+}

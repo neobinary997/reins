@@ -1,5 +1,10 @@
 # Reins 更新日志
 
+## 开发中
+
+- `RunOptions.MaxTokens` 为单次运行设置可选的输入与输出总量阈值。达到阈值或用量不足以确认余额时，处理完当前批次后停止后续模型调用。[预算和恢复](docs/execution.md#统计尝试与用量)包含重试及审批前的已知用量。
+- Trace v1 新增可选的 `MaxTokens` 和两种受控停止原因。启用预算时需使用支持新终态的导出器和[检查点格式](docs/execution.md#检查点)。
+
 ## v0.3.0 · 2026-12-31
 
 [发布说明与升级步骤](docs/releases/v0.3.0.md) · [GitHub Release](https://github.com/neobinary997/reins/releases/tag/v0.3.0)

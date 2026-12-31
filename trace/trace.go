@@ -27,6 +27,8 @@ const (
 	InvalidResponse  StopReason = "invalid_response"
 	ContextCanceled  StopReason = "context_canceled"
 	StepLimit        StopReason = "step_limit"
+	TokenLimit       StopReason = "token_limit"
+	UsageUnknown     StopReason = "usage_unknown"
 	CheckError       StopReason = "check_error"
 	AwaitingApproval StopReason = "awaiting_approval"
 	StepPaused       StopReason = "step_paused"
@@ -49,11 +51,13 @@ type Run struct {
 	Version    int
 	AgentID    string
 	StopReason StopReason
-	Steps      []Step
-	Input      Content
-	Output     Content
-	Metadata   map[string]string `json:",omitempty"`
-	Artifacts  []Artifact        `json:",omitempty"`
+	// MaxTokens is the per-run decision threshold. Zero disables it.
+	MaxTokens int64 `json:",omitempty"`
+	Steps     []Step
+	Input     Content
+	Output    Content
+	Metadata  map[string]string `json:",omitempty"`
+	Artifacts []Artifact        `json:",omitempty"`
 }
 
 // Artifact links external evidence to its enclosing run. RecordID optionally

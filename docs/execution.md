@@ -70,6 +70,7 @@ if err != nil {
 
 | RunOptions 字段 | 行为 |
 | --- | --- |
+| `MaxTokens` | 单次 Run 的输入加输出 Token 阈值，零关闭，负数在启动前拒绝。当前请求可能超出阈值，见[统计尝试与用量](#统计尝试与用量) |
 | `MaxSteps` | 零值使用 20，正整数指定上限，负值在启动前报错。最后一步给出最终答复则正常结束。若请求工具，仍可等待审批，整批处理完后以 `trace.StepLimit` 停止且 Go 错误为 nil |
 | `System` | 每轮通过 `Request.System` 传给模型，不追加到历史 |
 | `History` | 直接调用 `agent.RunWith` 时传入以往的消息。使用 Session 时留空 |
@@ -121,6 +122,8 @@ fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
 | 停止原因 | Go 错误 | 含义 |
 | --- | --- | --- |
 | `trace.Completed` | `nil` | 模型给出最终答复，任务是否达标由应用判断 |
+| `trace.TokenLimit` | `nil` | 已知用量达到阈值，保留已配对的工具结果，不再调度下一次模型请求 |
+| `trace.UsageUnknown` | `nil` | 启用阈值后无法确认还有余额，保留已知用量 |
 | `trace.StepLimit` | `nil` | 最后一步已处理完工具请求，尚未取得最终答复 |
 | `trace.ContextCanceled` | 运行时包含上下文错误，明确终止暂停成功时为 `nil` | 运行被取消或超过截止时间，可能已收到完整答复 |
 | `trace.PreparationError` | 准备回调错误或 `reins.ErrInvalidHistory` | 消息准备失败，保留此前的步骤和完整会话 |
@@ -183,6 +186,10 @@ fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
 
 ## 统计尝试与用量
 
+设置 `reins.RunOptions{MaxTokens: 100}` 后，首次使用 60、第二次使用 40 或 55 时，第二次的最终回答仍正常交付。如需工具，仍按原权限、审批和配对规则处理整批。随后若还需要模型决策，SDK 在交接、准备消息和领取插话之前停止。步数耗尽、取消和执行错误保持原终态。见[调用示例和审批恢复](../token_budget_test.go)、[本机 HTTP 请求计数](../internal/loop/token_budget_test.go)。
+
+`result.Trace.MaxTokens` 保存本次阈值，未设置的旧 Trace 默认为零。已知小计满足 `u.InputTokens >= limit - u.OutputTokens` 时即可确定达限，即使另有用量缺失。只有两方向都完整且尚未达限时，才可用 `limit - u.InputTokens - u.OutputTokens` 算剩余额度。一次模型调用内部的尝试与重试都可能跨过阈值，实际费用仍取决于服务端。
+
 模型适配器将实际观察到的请求按时间顺序放入 `Reply.Attempts`，包括失败和重试。即使 `Generate` 返回错误，也应同时返回已有尝试。每次填写实际提供商、模型、起止时间和该次错误。时间未知时保留零值。一次尝试超时可用 `context.DeadlineExceeded` 标识。内核不代为重试，也不为未报告的请求推测次数。
 
 - `result.Trace.Summary()` 直接读取明细。模型重试增加 `Attempts`，不消耗额外 Step。`ToolCalls` 统计请求，`ToolsStarted` 统计实际启动数。运行耗时由起止时间计算。
@@ -216,6 +223,8 @@ v0.2.0 新增的[可选集成模块](releases/v0.3.0.md#安装发布版本)单�
 旧记录缺少 `Attempts` 时，可见尝试数为零，有模型调用的用量标为不完整。旧记录缺失的内容状态代表没有证据。[历史记录测试](../eval/checks_test.go)会核对依赖这些证据的检查返回 `insufficient_evidence`。当前 `eval.Input.Validate` 拒绝版本号不为 1 的记录。自定义读取方应先检查版本，允许 v1 增加可选字段。
 
 ### 检查点
+
+当前开发版仅在启用 `MaxTokens` 时写入格式 2 的检查点，以便旧进程拒绝无法执行的预算。关闭时沿用格式 1。Trace 仍为 v1，处理 `stopped` 时新增 `token_limit` 与 `usage_unknown` 两个原因。启用前请同步更新可选导出器。
 
 检查点保存继续执行所需的私有状态，格式独立于 Trace v1。跨进程恢复以相同 SDK 版本和[匹配的运行配置](checkpoints.md#恢复条件)为支持范围，不承诺跨 SDK 版本恢复，包括补丁升级。应用实现或策略变更时，用 `RunOptions.Revision` 区分，防止旧审批在新环境下执行。
 

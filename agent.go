@@ -104,6 +104,11 @@ type RunOptions struct {
 	Steering *Steering
 	// MaxSteps limits model decisions. Zero selects the default of 20.
 	MaxSteps int
+	// MaxTokens limits cumulative input plus output tokens across attempts.
+	// Zero disables the limit. Exhausted or incomplete usage prevents the
+	// next decision, after processing the current reply and its tools.
+	// A single decision can exceed the threshold. Resume inherits it.
+	MaxTokens int64
 	// ToolParallelism bounds overlapping calls within a batch. Zero or one
 	// keeps serial dispatch. Only consecutive names listed in ParallelTools
 	// can overlap. They must be independent and safe for concurrent use.
@@ -151,7 +156,7 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 	return a.RunWith(ctx, input, RunOptions{})
 }
 
-// RunWith executes a task with per-run options. Exhausting the step budget is
+// RunWith executes a task with per-run options. Exhausting a step or token budget is
 // a controlled stop, reported by Trace.StopReason rather than a Go error.
 // When Result.Pause is present, continue this run with Resume.
 func (a *Agent) RunWith(ctx context.Context, input string, opts RunOptions) (Result, error) {
@@ -170,6 +175,9 @@ func (a *Agent) run(ctx context.Context, input string, opts RunOptions, session 
 	if opts.ToolParallelism < 0 {
 		return Result{}, errors.New("reins: ToolParallelism must not be negative")
 	}
+	if opts.MaxTokens < 0 {
+		return Result{}, errors.New("reins: MaxTokens must not be negative")
+	}
 	if opts.MaxSteps < 0 {
 		return Result{}, errors.New("reins: MaxSteps must not be negative")
 	}
@@ -184,7 +192,7 @@ func (a *Agent) run(ctx context.Context, input string, opts RunOptions, session 
 		MaxSteps: opts.MaxSteps, History: opts.History, System: opts.System,
 		Trace: trace.Run{
 			Record:  trace.Record{ID: id, StartedAt: time.Now(), Status: trace.Running},
-			Version: 1, AgentID: a.id, Metadata: maps.Clone(opts.Metadata),
+			Version: 1, AgentID: a.id, MaxTokens: opts.MaxTokens, Metadata: maps.Clone(opts.Metadata),
 		},
 	}
 	return a.drive(ctx, &x, opts, session, input, "")

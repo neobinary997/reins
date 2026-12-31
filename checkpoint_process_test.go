@@ -27,10 +27,12 @@ func TestCheckpointResumeAcrossProcesses(t *testing.T) {
 		return os.Mkdir(filepath.Join(dir, name), 0700)
 	}
 	model := reins.Model{Name: "script", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+		n := int64(1)
+		attempts := []reins.Attempt{{InputTokens: &n, OutputTokens: &n}}
 		if last := req.Messages[len(req.Messages)-1]; last.Result != nil {
-			return reins.Reply{Text: last.Result.Content, FinishReason: reins.FinishStop}, record("final")
+			return reins.Reply{Attempts: attempts, Text: last.Result.Content, FinishReason: reins.FinishStop}, record("final")
 		}
-		return reins.Reply{FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{
+		return reins.Reply{Attempts: attempts, FinishReason: reins.FinishToolCalls, Calls: []reins.ToolCall{
 			{ID: "1", Name: "first", Arguments: json.RawMessage("{}")},
 			{ID: "2", Name: "second", Arguments: json.RawMessage("{}")},
 		}}, record("initial")
@@ -65,7 +67,7 @@ func TestCheckpointResumeAcrossProcesses(t *testing.T) {
 		outcome := "completed"
 		if errors.Is(err, reins.ErrCheckpointUnavailable) {
 			outcome = "unavailable"
-		} else if err != nil || result.Pause != nil || result.Output != "second" || result.Trace.ID != os.Getenv("REINS_TEST_RUN") {
+		} else if err != nil || result.Pause != nil || result.Output != "second" || result.Trace.MaxTokens != 4 || result.Usage.InputTokens != 2 || result.Usage.OutputTokens != 2 || result.Trace.ID != os.Getenv("REINS_TEST_RUN") {
 			t.Fatalf("resume: %+v, %v", result, err)
 		}
 		if err := record(outcome); err != nil {
@@ -74,6 +76,7 @@ func TestCheckpointResumeAcrossProcesses(t *testing.T) {
 		return
 	}
 
+	opts.MaxTokens = 4 // Child processes inherit the limit from the saved run.
 	first, err := agent.RunWith(ctx, "run both tools", opts)
 	if err != nil || first.Pause == nil || first.Pause.Call == nil || first.Pause.Call.Name != "second" {
 		t.Fatalf("pause: %+v, %v", first, err)

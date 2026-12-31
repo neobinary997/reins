@@ -98,13 +98,13 @@ result, err := restarted.Resume(ctx, id, reins.Reject, opts)
 
 需要在完整步骤后交接时，设置 `PauseAfterStep: true` 并提供 `Checkpoints`，缺少存储会在启动前报错。此选项仅作用于当前一段执行，恢复时可关闭。
 
-**步骤交接看整批请求是否已配对、是否还有下一步预算。** 工具被拒绝或返回普通执行错误时，模型仍可在下一步处理结果，因此也能交接。最终答复、步数耗尽、取消或导致 Run 终止的错误不会触发步骤交接。最后一步仍可在执行工具前等待审批，恢复并处理完整批后以 `trace.StepLimit` 停止。参见[最后一步审批](../checkpoint_test.go)和[步骤交接测试](../session_checkpoint_test.go)。
+**步骤交接看整批请求是否已配对、是否还有下一步预算。** 工具被拒绝或返回普通执行错误时，模型仍可在下一步处理结果，因此也能交接。最终答复、步数耗尽、Token 预算阻止下一次决策、取消或导致 Run 终止的错误不会触发步骤交接。最后一步仍可在执行工具前等待审批，恢复并处理完整批后以 `trace.StepLimit` 停止。参见[最后一步审批](../checkpoint_test.go)和[步骤交接测试](../session_checkpoint_test.go)。
 
 ### 恢复条件
 
 - 由同一 SDK 版本保存和恢复检查点。升级时如何处理仍在等待审批的运行，见[检查点兼容性](execution.md#检查点)。
 - 使用同一份存储。模型名称、工具注册顺序、名称、描述、参数定义原始字节和 `Revision` 必须相同。SDK 无法比较函数实现、服务地址和外部资源版本。应用可用 `Revision` 明确绑定工具实现、租户环境和策略版本。
-- 重新提供回调和新的上下文。原运行设置过 `CheckTool` 或 `PrepareMessages` 时，恢复必须再次提供对应函数。原有 `System`、`MaxSteps` 和 `Metadata` 自动恢复，显式指定时必须一致。`History` 留空。流式输出只交付后续新片段。
+- 重新提供回调和新的上下文。原运行设置过 `CheckTool` 或 `PrepareMessages` 时，恢复必须再次提供对应函数。原有 `System`、`MaxSteps`、`MaxTokens` 和 `Metadata` 自动恢复，显式指定时必须一致。`History` 留空。流式输出只交付后续新片段。
 - 直接运行用 `Agent.Resume`。托管会话用原 `Session.Resume`，或在新进程创建空 Session 后调用 `Session.Resume`。会话的既有轮次和 Run ID 会恢复。暂停期间旧轮次可读，同一会话发起新请求返回 `reins.ErrSessionPaused`。跨进程交接后只使用接手的会话，旧进程内的 Session 不会自动同步。参见[会话续接测试](../session_checkpoint_test.go)。
 - 校验或领取前失败时不启动模型、工具或生命周期事件。内容损坏、错误决定、配置不符等可用 `errors.Is(err, reins.ErrInvalidCheckpoint)` 判断。缺失或已被领取的 ID 返回 `reins.ErrCheckpointUnavailable`。取消发生在领取前，可用新上下文再试。领取后取消按[中断规则](design.md#历史追加与中断)结束，未启动请求补上未执行结果。
 
@@ -119,6 +119,8 @@ result, err := restarted.Resume(ctx, id, reins.Reject, opts)
 **只能从已成功保存且未被领取的暂停点恢复。** 领取发生在继续执行之前。若进程在领取后、下次保存前崩溃，SDK 不会重新发放旧检查点。尤其在外部写入结果未知时，应先核对外部系统，结合业务幂等键或事务处理。单次领取不能保证任意外部系统恰好写入一次。流式回复中途、正在运行的工具和机器断电时的任意指令位置都不在恢复范围内。
 
 ## 事件与 Trace
+
+`Resume` 中 `MaxTokens` 为零表示继承，非零且与原限额不同会在领取前被拒绝。已达限仍可等待审批，恢复后先处理待审工具。若没有下一次决策的预算，就不再创建步骤交接检查点。[恢复测试](../token_budget_test.go)覆盖限额冲突、用量缺失和下一轮追问。
 
 同一逻辑 Run 延续原有 Run ID、Agent ID、步骤号、预算和用量。等待审批不会增加 Step 或 Attempt。保存成功后发出 `RunPaused`，领取成功后发出 `RunResumed` 并带上此前的暂停原因。已交付的 `ToolRequested`、`ModelFinished` 等事件不会重发，`RunFinished` 只在最终结束时发出。
 

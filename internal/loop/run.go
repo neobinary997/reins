@@ -140,7 +140,16 @@ func (x *Execution) advance(ctx context.Context, pending *trace.Step, approve bo
 		if err != nil || len(step.ToolCalls) == 0 {
 			return x.finish(ctx, reason, err)
 		}
-		if x.PauseAfterStep && len(x.Trace.Steps) < x.MaxSteps {
+		if len(x.Trace.Steps) == x.MaxSteps {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return x.finish(ctx, trace.ContextCanceled, err)
+		}
+		if stop := TokenStop(x.Trace); stop != "" {
+			return x.finish(ctx, stop, nil)
+		}
+		if x.PauseAfterStep {
 			if err := x.pause(ctx, nil); err != nil {
 				if ctx.Err() != nil {
 					return x.finish(ctx, trace.ContextCanceled, cancellationError(ctx, err))
@@ -154,6 +163,22 @@ func (x *Execution) advance(ctx context.Context, pending *trace.Step, approve bo
 		return x.finish(ctx, trace.ContextCanceled, err)
 	}
 	return x.finish(ctx, trace.StepLimit, nil)
+}
+
+// TokenStop checks eligibility for a new decision after a completed batch.
+// The trace includes pre-pause attempts exactly once, even after a restart.
+func TokenStop(run trace.Run) trace.StopReason {
+	if run.MaxTokens <= 0 {
+		return ""
+	}
+	u := run.Summary().Usage
+	if u.InputTokens >= run.MaxTokens-u.OutputTokens {
+		return trace.TokenLimit
+	}
+	if !u.InputComplete || !u.OutputComplete {
+		return trace.UsageUnknown
+	}
+	return ""
 }
 
 func (x *Execution) prepareRequest(ctx context.Context) (model.Request, error) {
@@ -239,7 +264,7 @@ func finishRecord(record *trace.Record, reason trace.StopReason) {
 	switch reason {
 	case trace.Completed:
 		record.Status = trace.Succeeded
-	case trace.StepLimit:
+	case trace.StepLimit, trace.TokenLimit, trace.UsageUnknown:
 		record.Status = trace.Stopped
 	case trace.ContextCanceled:
 		record.Status = trace.Canceled

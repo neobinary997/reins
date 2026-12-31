@@ -16,6 +16,7 @@ func sdkDependencies() map[string][]string {
 		sdkModule:                       {sdkModule + "/internal/loop", sdkModule + "/model", sdkModule + "/trace"},
 		sdkModule + "/internal/loop":    {sdkModule + "/model", sdkModule + "/trace"},
 		sdkModule + "/window":           {sdkModule + "/internal/loop", sdkModule + "/model"},
+		sdkModule + "/repeat":           {sdkModule + "/internal/loop", sdkModule + "/model"},
 		sdkModule + "/model":            {sdkModule + "/trace"},
 		sdkModule + "/trace":            nil,
 		sdkModule + "/eval":             {sdkModule + "/trace"},

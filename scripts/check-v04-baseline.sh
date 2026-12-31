@@ -45,11 +45,19 @@ check_sdk() (
     git add -f -- "${packages[@]}"
     git ls-tree "$(git write-tree)" -- "${packages[@]}" >"$work/$label.trees"
     git diff --exit-code "$commit" -- . ':(exclude)benchmarks/coding' ':(exclude)cmd/codingbench' ':(exclude)examples/coding'
-    # Select the control by SDK capability, including pre-M1 candidate commits.
+    # Select controls and optional tests by SDK capability.
+    tags=()
     if ! grep -Eq '^[[:space:]]+MaxTokens[[:space:]]+int64' agent.go; then
-        export GOFLAGS=-tags=reins_v03,reins_pre_window
-    elif [[ ! -f window/policy.go ]]; then
-        export GOFLAGS=-tags=reins_pre_window
+        tags+=(reins_v03)
+    fi
+    if [[ ! -f window/policy.go ]]; then
+        tags+=(reins_pre_window)
+    fi
+    if [[ ! -f repeat/detect.go ]]; then
+        tags+=(reins_pre_repeat)
+    fi
+    if (( ${#tags[@]} )); then
+        export GOFLAGS="-tags=$(IFS=,; echo "${tags[*]}")"
     fi
     binary="$work/codingbench-$label"
     go build -buildvcs=true -o "$binary" ./cmd/codingbench

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/neobinary997/reins"
@@ -162,4 +163,53 @@ func TestTokenBudgetInvalidHandoff(t *testing.T) {
 			t.Fatalf("claimed invalid snapshot: %v", err)
 		}
 	}
+}
+
+// An application that already hands off between steps can warn once
+// using the returned usage, without issuing a request for the warning.
+func ExampleAgent_Resume_tokenWarning() {
+	dir, err := os.MkdirTemp("", "reins-warning-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	calls := 0
+	a, err := reins.New(reins.Model{Name: "local", Generate: func(_ context.Context, req reins.Request) (reins.Reply, error) {
+		calls++
+		in, out := int64(5), int64(0)
+		reply := reins.Reply{Attempts: []reins.Attempt{{InputTokens: &in, OutputTokens: &out}}}
+		if len(req.Messages) == 1 {
+			in = 80
+		}
+		if len(req.Messages) < 5 {
+			reply.FinishReason = reins.FinishToolCalls
+			reply.Calls = []reins.ToolCall{{ID: fmt.Sprint(calls), Name: "read", Arguments: json.RawMessage("{}")}}
+		} else {
+			reply.FinishReason, reply.Text = reins.FinishStop, req.Messages[4].Result.Content
+		}
+		return reply, nil
+	}}, reins.Tool{Definition: reins.ToolDefinition{Name: "read"}, Execute: func(context.Context, json.RawMessage) (string, error) { return "ready", nil }})
+	if err != nil {
+		panic(err)
+	}
+	ctx := context.Background()
+	opts := reins.RunOptions{MaxTokens: 100, Checkpoints: reins.FileCheckpoints{Dir: dir}, PauseAfterStep: true}
+	r, err := a.RunWith(ctx, "check twice", opts)
+	warned := false
+	for err == nil && r.Trace.StopReason == trace.StepPaused {
+		// StepPaused means that usage is complete and below the threshold.
+		remaining := r.Trace.MaxTokens - r.Usage.InputTokens - r.Usage.OutputTokens
+		if !warned && remaining <= r.Trace.MaxTokens/5 {
+			fmt.Println("tokens remaining:", remaining)
+			warned = true
+		}
+		r, err = a.Resume(ctx, r.Pause.ID, reins.Continue, opts)
+	}
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(r.Output, calls)
+	// Output:
+	// tokens remaining: 20
+	// ready 3
 }

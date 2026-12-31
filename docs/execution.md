@@ -190,6 +190,8 @@ fmt.Println(result.Trace.StopReason, result.Trace.Summary().Steps)
 
 `result.Trace.MaxTokens` 保存本次阈值，未设置的旧 Trace 默认为零。已知小计满足 `u.InputTokens >= limit - u.OutputTokens` 时即可确定达限，即使另有用量缺失。只有两方向都完整且尚未达限时，才可用 `limit - u.InputTokens - u.OutputTokens` 算剩余额度。一次模型调用内部的尝试与重试都可能跨过阈值，实际费用仍取决于服务端。
 
+已有步骤交接的应用可在每次 `StepPaused` 返回时检查余量。参见 [80% 一次性提醒示例](../token_budget_test.go)，两次工具请求和一次回答共调用模型三次，提醒本身不发起请求。跨进程应用若要避免重复提醒，应自行按 Run ID 保存已提醒状态。
+
 模型适配器将实际观察到的请求按时间顺序放入 `Reply.Attempts`，包括失败和重试。即使 `Generate` 返回错误，也应同时返回已有尝试。每次填写实际提供商、模型、起止时间和该次错误。时间未知时保留零值。一次尝试超时可用 `context.DeadlineExceeded` 标识。内核不代为重试，也不为未报告的请求推测次数。
 
 - `result.Trace.Summary()` 直接读取明细。模型重试增加 `Attempts`，不消耗额外 Step。`ToolCalls` 统计请求，`ToolsStarted` 统计实际启动数。运行耗时由起止时间计算。

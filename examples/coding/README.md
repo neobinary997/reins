@@ -37,6 +37,16 @@ go test -count=1 -run '^TestBatch(CodingAgent|SharedProjectDetectsResidue)$' -v 
 
 现有命令行示例仍按原方式并行运行两个项目、保存索引和归档。
 
+### 新旧版本追问基线
+
+[单题对照](revision_baseline_test.go)复用下面的 `revision` 题。每组在独立临时项目中读取带 8 KiB 填充的旧版，再写入新版。追问从相同的读写历史开始，只提供 `read_file` 和 `read_snapshot`，每组一轮，限 3 步、3 分钟。只统计追问 Run，前置读写用于固定初始条件。
+
+```sh
+go test -count=1 -v -run '^TestRevisionBaseline$' ./examples/coding
+```
+
+完整历史一次模型调用即可回答。局部恢复多一次模型调用和一次快照读取，只取回旧版示例行。两者都须正常结束且逐字答对两条记录。丢弃旧值、只答新版和顺序颠倒也都正常结束，但应在 `output_equals` 被判失败。预设模型没有报告 Token，这组结果只说明判据能区分答案。
+
 ### 上下文压缩对比
 
 [上下文实验](../../docs/context-compression.md)比较完整保留、按批次裁剪、改写后裁剪、两种全文恢复提示和局部恢复。后三组在成功改写且新版全文仍可见时将旧正文换成引用。模型可用 [`read_snapshot`](recovery_test.go) 取回本次运行的旧版。

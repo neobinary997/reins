@@ -140,7 +140,7 @@ client-409,"Lo, Ari"`
 
 // Seed both follow-ups with actual tool results from the isolated project.
 // The measured run can read the current files but cannot undo the rewrite.
-func lookupRun(ctx context.Context, p project, m reins.Model, task eval.Case, extra ...reins.Tool) (trace.Run, error) {
+func lookupRun(ctx context.Context, p project, m reins.Model, task eval.Case, prepareMessages func(context.Context, reins.Request) ([]reins.Message, error), extra ...reins.Tool) (trace.Run, error) {
 	tools := make(map[string]reins.Tool)
 	for _, tool := range p.tools(nil) {
 		tools[tool.Definition.Name] = tool
@@ -180,7 +180,7 @@ func lookupRun(ctx context.Context, p project, m reins.Model, task eval.Case, ex
 	}
 	history = append(history, reins.Message{Role: reins.RoleAssistant, Text: done})
 	result, err := agent.RunWith(ctx, task.Input, reins.RunOptions{
-		History: history, MaxSteps: 3,
+		History: history, MaxSteps: 3, PrepareMessages: prepareMessages,
 		Capture: func(_ context.Context, item reins.CaptureItem) trace.Content {
 			if item.Kind == reins.FinalOutput {
 				return trace.Content{State: trace.Complete, Text: item.Text}
@@ -274,8 +274,8 @@ func TestLiveContextCompression(t *testing.T) {
 	}
 }
 
-func contextSuite(live *reins.Model) batch.Suite {
-	completed := eval.Check{Name: "completed", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
+func contextCompletion() eval.Check {
+	return eval.Check{Name: "completed", Evaluate: func(_ context.Context, in eval.Input) (eval.Verdict, error) {
 		status := eval.InsufficientEvidence
 		switch in.Trace.StopReason {
 		case trace.Completed:
@@ -285,15 +285,41 @@ func contextSuite(live *reins.Model) batch.Suite {
 		}
 		return eval.Verdict{Status: status, Reason: "stop reason: " + string(in.Trace.StopReason)}, nil
 	}}
+}
+
+func revisionCase() batch.Case {
+	return batch.Case{
+		Task:     eval.Case{ID: "revision", Input: revisionTask},
+		Checks:   []eval.Check{eval.OutputEquals(revisionAnswer), contextCompletion()},
+		Required: []string{"completed", "output_equals"},
+	}
+}
+
+func contextSuite(live *reins.Model) batch.Suite {
+	completed := contextCompletion()
 	suite := batch.Suite{Revision: "context-v5-scripted", Cases: []batch.Case{
 		{Task: eval.Case{ID: "csv", Input: task}, Checks: append(csvChecks(), completed), Required: []string{"completed", "TestCSV", "TestCompatibility"}},
 		{Task: eval.Case{ID: "lookup", Input: lookupTask}, Checks: []eval.Check{eval.OutputEquals(lookupAnswer), completed}, Required: []string{"completed", "output_equals"}},
-		{Task: eval.Case{ID: "revision", Input: revisionTask}, Checks: []eval.Check{eval.OutputEquals(revisionAnswer), completed}, Required: []string{"completed", "output_equals"}},
+		revisionCase(),
 	}}
 	if live != nil {
 		suite.Revision = "context-v5-docker-" + live.Name
 	}
 	return suite
+}
+
+const oldExample = `// Example: client-731,"Lan, Jun"` + "\n"
+
+func seedContextFile(p project, id string) (int, error) {
+	src, err := fixture.ReadFile("testdata/project/parser.go")
+	if err != nil {
+		return 0, err
+	}
+	if id == "revision" {
+		src = append(src, oldExample...)
+	}
+	src = append(src, "//"+strings.Repeat("x", 8189)+"\n"...)
+	return len(src), os.WriteFile(filepath.Join(p.dir, "parser.go"), src, 0644)
 }
 
 func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFunc) batch.Prepare {
@@ -307,16 +333,8 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 		if err != nil {
 			return env, err
 		}
-		src, err := fixture.ReadFile("testdata/project/parser.go")
+		sourceSize, err := seedContextFile(p, s.Task.ID)
 		if err != nil {
-			return env, err
-		}
-		const oldExample = `// Example: client-731,"Lan, Jun"` + "\n"
-		if s.Task.ID == "revision" {
-			src = append(src, oldExample...)
-		}
-		padding := "//" + strings.Repeat("x", 8189) + "\n"
-		if err := os.WriteFile(filepath.Join(p.dir, "parser.go"), append(src, padding...), 0644); err != nil {
 			return env, err
 		}
 		m := scripted("fixed.go")
@@ -373,7 +391,7 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 			var r trace.Run
 			var err error
 			if s.Task.ID != "csv" {
-				r, err = lookupRun(ctx, p, m, s.Task, extra...)
+				r, err = lookupRun(ctx, p, m, s.Task, nil, extra...)
 			} else {
 				r, err = runCSV(ctx, p, m, s.Task.Input, extra...)
 			}
@@ -398,7 +416,7 @@ func prepareContext(t *testing.T, live *reins.Model, stop context.CancelCauseFun
 					want = []int{1}
 					if withSnapshots {
 						want = []int{1, 1}
-						wantBytes := len(src) + len(padding)
+						wantBytes := sourceSize
 						if snapshots.partial {
 							wantBytes = len(oldExample)
 						}

@@ -185,7 +185,7 @@ go get github.com/neobinary997/reins@v0.3.0 github.com/neobinary997/reins/integr
 
 ## Roadmap
 
-[v0.4.0 开发计划](docs/v0.4.0-plan.md)聚焦上下文管理、单次运行的 Token 预算、重复与无进展检测。计划在相同模型、工具和预算下与 v0.3.0 逐题对照，检查任务质量、输入用量和重复操作。开发分支已离线验证[评测基线](benchmarks/coding/baselines/v04-long-log/README.md)、[单次运行的 Token 预算](docs/execution.md#统计尝试与用量)、[可选请求窗口](docs/execution.md#可选的请求窗口)、[按会话取回原文的示例](examples/coding/README.md#按会话取回旧版)和[重复检测与单步提示](docs/repetition.md)。[Reins 组合场景](examples/coding/README.md#预算窗口和重复提示的组合验证)已通过本机和 Docker 验收。Spur 独立复验和真实任务收益仍待验证。
+[v0.4.0 开发计划](docs/v0.4.0-plan.md)聚焦上下文管理、单次运行的 Token 预算、重复与无进展检测。开发分支已离线验证[评测基线](benchmarks/coding/baselines/v04-long-log/README.md)、[单次运行的 Token 预算](docs/execution.md#统计尝试与用量)、[可选请求窗口](docs/execution.md#可选的请求窗口)、[按会话取回原文的示例](examples/coding/README.md#按会话取回旧版)和[重复检测与单步提示](docs/repetition.md)。[Reins 组合场景](examples/coding/README.md#预算窗口和重复提示的组合验证)已通过本机和 Docker 验收。[与 v0.3.0 的离线对照](benchmarks/coding/baselines/v04-matrix/README.md)已跑完五组配置，预设模型和本机模拟服务共 50 次运行全部通过。Spur 独立复验和真实任务收益仍待验证。
 
 [v0.3.0](docs/releases/v0.3.0.md)已离线验证会话恢复、审批期间取消、拒绝理由、结构体工具、有限并行、工具进度、运行中插话和逐步准备消息。[版本计划与验收](docs/v0.3.0-plan.md)记录了具体范围。独立编程助手 [Spur](https://github.com/neobinary997/spur) 已在独立仓库使用公开候选版完成 M5.3 本地集成验收，覆盖终端、工作区和本地存储。[查看 SDK 调研与设计依据](docs/agent-sdk-landscape.md)。
 

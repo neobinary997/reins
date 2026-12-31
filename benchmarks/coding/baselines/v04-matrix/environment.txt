@@ -1,0 +1,6 @@
+go version go1.27.5 darwin/arm64
+groups=E D C B A
+baseline=304c842e5f148d641cffeb72dd891ff8b461dbad
+candidate=30dadb2d665683d53d75b1c6dcf96f18e6b4d34c
+harness=a6214ea2b4450e1ccfcf402130b60d8c2edecbcc
+golang:1.25-alpine=sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59

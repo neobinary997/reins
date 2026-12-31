@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -33,11 +34,17 @@ func TestRevisionBaseline(t *testing.T) {
 	} {
 		opts := batch.Options{ID: "revision-" + tc.variant, Variant: tc.variant, Timeout: 3 * time.Minute, Repeats: 1, Parallelism: 1}
 		snapshots := readSnapshots{partial: true}
+		var beforeBytes, afterBytes, changes int
 		prepareMessages := func(_ context.Context, req reins.Request) ([]reins.Message, error) {
 			if len(req.Messages) < 7 || !successfulResult(req.Messages[2].Result) || !strings.Contains(req.Messages[2].Result.Content, oldExample) ||
 				!successfulResult(req.Messages[4].Result) || req.Messages[4].Result.Content != "Updated parser.go" {
 				return nil, errors.New("original read or write confirmation missing from history")
 			}
+			raw, err := json.Marshal(req)
+			if err != nil {
+				return nil, err
+			}
+			beforeBytes += len(raw)
 			switch tc.variant {
 			case "partial":
 				if snapshots.compress(req.Messages) != 1 {
@@ -48,12 +55,20 @@ func TestRevisionBaseline(t *testing.T) {
 					return nil, errors.New("expected one discarded read")
 				}
 			}
+			if tc.variant == "partial" || tc.variant == "discarded" {
+				changes++
+			}
 			return req.Messages, nil
 		}
 		model := reins.Model{Name: "scripted-revision", Generate: func(ctx context.Context, req reins.Request) (reins.Reply, error) {
 			if len(req.Tools) != 2 || req.Tools[0].Name != "read_file" || req.Tools[1].Name != "read_snapshot" {
 				return reins.Reply{}, errors.New("unexpected follow-up tools")
 			}
+			raw, err := json.Marshal(req)
+			if err != nil {
+				return reins.Reply{}, err
+			}
+			afterBytes += len(raw)
 			reply, err := scriptedRevision(ctx, req)
 			if err != nil || reply.FinishReason != reins.FinishStop {
 				return reply, err
@@ -77,11 +92,13 @@ func TestRevisionBaseline(t *testing.T) {
 		if _, err := seedContextFile(p, "revision"); err != nil {
 			t.Fatal(err)
 		}
+		start := time.Now()
 		result, err := batch.Run(context.Background(), suite, opts, func(ctx context.Context, s batch.Sample) (batch.Environment, error) {
 			return batch.Environment{Run: func(ctx context.Context) (trace.Run, error) {
 				return lookupRun(ctx, p, model, s.Task, prepareMessages, snapshots.tool())
 			}}, nil
 		})
+		wall := time.Since(start)
 		if err != nil || len(result.Samples) != 1 {
 			t.Fatalf("%s: samples=%d err=%v", tc.variant, len(result.Samples), err)
 		}
@@ -100,7 +117,11 @@ func TestRevisionBaseline(t *testing.T) {
 		if err != nil || !strings.Contains(string(disk), "// Example: "+after+"\n") || strings.Contains(string(disk), before) {
 			t.Fatalf("%s: expected only the new version on disk: %v", tc.variant, err)
 		}
-		t.Logf("%s: outcome=%s calls=%d restored=%d", tc.variant, s.Outcome, usage.ModelCalls, snapshots.restored)
+		if afterBytes <= 0 || changes == 0 && beforeBytes != afterBytes || changes > 0 && (changes != usage.ModelCalls || beforeBytes <= afterBytes) {
+			t.Fatalf("%s: request bytes %d -> %d, changes=%d", tc.variant, beforeBytes, afterBytes, changes)
+		}
+		t.Logf("batch=%s round=%d case=%s run=%s outcome=%s calls=%d before=%d after=%d changed=%d restored=%d wall=%v",
+			result.ID, s.Round, s.CaseID, s.RunID, s.Outcome, usage.ModelCalls, beforeBytes, afterBytes, changes, snapshots.restored, wall)
 		if tc.variant == "full" {
 			if s.Outcome != eval.CasePassed {
 				t.Fatal("full history did not pass")

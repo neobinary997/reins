@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/neobinary997/reins/batch"
 	"github.com/neobinary997/reins/eval"
@@ -160,7 +161,10 @@ func runExperiment(ctx context.Context, repo, config, path string, budget *token
 		return err
 	}
 	opts.ID = fmt.Sprintf("%s-%x", opts.Variant, id)
+	start := time.Now()
 	result, runErr := runner.run(ctx, opts)
+	elapsed := time.Since(start).Nanoseconds()
+	a.WallNS = &elapsed
 	if len(result.Samples) == 0 {
 		return runErr
 	}
@@ -192,6 +196,9 @@ func (a experimentArchive) printSummary(out io.Writer, result batch.Result, asJS
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "batch=%s variant=%s suite=%s repeats=%d\n", s.ID, s.Variant, s.SuiteRevision, s.Repeats)
+	if a.WallNS != nil {
+		fmt.Fprintf(&b, "wall_ns=%d\n", *a.WallNS)
+	}
 	if a.Budget != nil {
 		fmt.Fprintf(&b, "budget %s\n", a.Budget.summary())
 	}
@@ -217,6 +224,9 @@ func (a experimentArchive) printSummary(out io.Writer, result batch.Result, asJS
 			}
 		}
 		if d, ok := a.Diagnostics[sample.RunID]; ok {
+			if m := d.Requests; m != nil {
+				fmt.Fprintf(&b, " request_bytes_before=%d request_bytes_after=%d changed_requests=%d", m.Before, m.After, m.Changed)
+			}
 			if d.WarningStep != 0 {
 				fmt.Fprintf(&b, " warning_step=%d", d.WarningStep)
 			}

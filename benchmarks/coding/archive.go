@@ -97,6 +97,7 @@ func (c experimentConfig) options() (batch.Options, error) {
 }
 
 type experimentArchive struct {
+	WallNS      *int64                       `json:"wallNS,omitempty"`
 	Version     int                          `json:"version"`
 	Config      experimentConfig             `json:"config"`
 	Budget      *tokenBudget                 `json:"budget,omitempty"`
@@ -107,10 +108,11 @@ type experimentArchive struct {
 
 // Diagnostics are indexed by Run ID. Old archives have no measurements.
 type sampleDiagnostics struct {
-	Round       int    `json:"round"`
-	CaseID      string `json:"caseID"`
-	WarningStep int    `json:"warningStep,omitempty"`
-	BudgetEvent string `json:"budgetEvent,omitempty"`
+	Round       int             `json:"round"`
+	CaseID      string          `json:"caseID"`
+	WarningStep int             `json:"warningStep,omitempty"`
+	BudgetEvent string          `json:"budgetEvent,omitempty"`
+	Requests    *requestMetrics `json:"requests,omitempty"`
 	toolDiagnostics
 }
 
@@ -125,6 +127,9 @@ func (c *readCounts) UnmarshalJSON(data []byte) error {
 func (d sampleDiagnostics) matches(s batch.SampleResult) bool {
 	if d.Round != s.Round || d.CaseID != s.CaseID || d.WorkspaceVersion < 0 || d.RepeatedTests < 0 ||
 		d.RepeatedReadBytes < 0 || d.ReadBytes < d.RepeatedReadBytes {
+		return false
+	}
+	if m := d.Requests; m != nil && s.Report != nil && m.Calls != s.Report.Summary.ModelCalls {
 		return false
 	}
 	if c := d.Reads; c != nil {
@@ -168,6 +173,9 @@ func (a *experimentArchive) load(path string) (batch.Result, error) {
 	*a = experimentArchive{}
 	if err := readJSON(path, a); err != nil {
 		return batch.Result{}, err
+	}
+	if a.WallNS != nil && *a.WallNS < 0 {
+		return batch.Result{}, errors.New("negative batch duration")
 	}
 	if a.Version != 1 {
 		return batch.Result{}, fmt.Errorf("unsupported coding archive version %d", a.Version)

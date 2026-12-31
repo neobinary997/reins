@@ -103,10 +103,12 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 		} else {
 			model = r.newModel(spec.ID)
 		}
+		d := sampleDiagnostics{Round: sample.Round, CaseID: spec.ID}
+		local := r
+		model = local.measureRequests(model, &d)
 		if r.finishHints {
 			model = w.progress.withFinishHints(model, r.maxSteps)
 		}
-		d := sampleDiagnostics{Round: sample.Round, CaseID: spec.ID}
 		var interrupted bool
 		var closeSample func(context.Context) error
 		if r.budget != nil {
@@ -124,7 +126,7 @@ func (r codingRunner) run(ctx context.Context, opts batch.Options) (batch.Result
 		return batch.Environment{
 			Close: closeSample,
 			Run: func(ctx context.Context) (trace.Run, error) {
-				run, err := r.runAgent(ctx, model, w, spec)
+				run, err := local.runAgent(ctx, model, w, spec)
 				interrupted = errors.Is(err, errBudgetExhausted) || errors.Is(err, errUsageUnknown)
 				if r.diagnostics != nil && run.ID != "" {
 					d.toolDiagnostics = w.progress.snapshot()
